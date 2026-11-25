@@ -1,0 +1,77 @@
+/* Токены Narxoz Flow: фирменный Narxoz Crimson + чистый белый (и OLED-тёмная тема) */
+:root, html[data-theme="light"] {
+  color-scheme: light;
+  --page-max: 1040px;
+  --tabbar-h: 64px;
+
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Narxoz White & Crimson */
+  --bg: #F7F7F9;
+  --surface: #FFFFFF;
+  --surface-2: #F1F2F6;
+  --surface-3: #E6E8EE;
+  --bar-bg: rgba(255, 255, 255, 0.92);
+  --line: #E8EAEF;
+  --line-strong: #D4D8E1;
+
+  --ink: #111318;
+  --ink-2: #525866;
+  --ink-3: #868C98;
+
+  --crimson: #C8102E;
+  --crimson-strong: #A60D26;
+  --crimson-soft: #FDECEF;
+  --crimson-ink: #FFFFFF;
+
+  --green: #0E9F6E;
+  --green-soft: #E6F8F1;
+  --amber: #D97706;
+  --amber-soft: #FEF3DC;
+  --blue: #2563EB;
+  --blue-soft: #EAF1FF;
+
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 22px;
+  --r-xl: 28px;
+
+  --shadow-xs: 0 1px 2px rgba(17, 19, 24, 0.04);
+  --shadow-sm: 0 4px 16px rgba(17, 19, 24, 0.05);
+  --shadow-md: 0 12px 32px rgba(17, 19, 24, 0.08);
+  --hero-card: linear-gradient(135deg, #C8102E 0%, #9E0B24 100%);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0A0B0E;
+  --surface: #14161B;
+  --surface-2: #1C1F26;
+  --surface-3: #252933;
+  --bar-bg: rgba(16, 18, 23, 0.92);
+  --line: #232730;
+  --line-strong: #343A47;
+
+  --ink: #F5F6F9;
+  --ink-2: #A0A6B4;
+  --ink-3: #6C7280;
+
+  --crimson: #E6193B;
+  --crimson-strong: #FF3859;
+  --crimson-soft: rgba(230, 25, 59, 0.16);
+  --crimson-ink: #FFFFFF;
+
+  --green: #10B981;
+  --green-soft: rgba(16, 185, 129, 0.16);
+  --amber: #F59E0B;
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --blue: #60A5FA;
+  --blue-soft: rgba(96, 165, 250, 0.16);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.55);
+  --hero-card: linear-gradient(135deg, #C8102E 0%, #7F091D 100%);
+}
