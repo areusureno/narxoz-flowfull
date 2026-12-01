@@ -1,7 +1,6 @@
 // Supabase Edge Function: безопасный прокси к Gemini API (Google AI Studio)
 // Ключ GEMINI_API_KEY хранится ТОЛЬКО на сервере в Supabase Secrets:
-//   supabase secrets set GEMINI_API_KEY=your_key_here
-//   supabase functions deploy ai-study
+//   Edge Functions -> Secrets -> GEMINI_API_KEY
 //
 // Поддерживает 2 режима:
 //   1) mode: 'study'    — текст/конспект/изображение лекции -> структурированная тема (формулы, ловушки, карточки)
@@ -13,7 +12,23 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const MODEL = 'gemini-2.5-flash';
+const PREFERRED_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+
+async function discoverFlashModel(apiKey: string): Promise<string | null> {
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const models = (data.models || []).filter((m: Record<string, unknown>) =>
+      Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent')
+    );
+    const pick = models.find((m: Record<string, string>) => /flash/i.test(m.name) && !/image|audio|tts|2\.0|1\.5/i.test(m.name))
+      || models.find((m: Record<string, string>) => /gemini/i.test(m.name));
+    return pick ? String(pick.name).replace(/^models\//, '') : null;
+  } catch {
+    return null;
+  }
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -44,32 +59,57 @@ Deno.serve(async (req) => {
       });
     }
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
-    );
+    const tried = new Set<string>();
+    const candidates = [...PREFERRED_MODELS];
+    let lastStatus = 502;
+    let lastDetail = '';
 
-    if (!res.ok) {
-      const errText = await res.text();
-      return json({ error: `Gemini error ${res.status}`, detail: errText.slice(0, 300) }, 502);
+    for (let i = 0; i < candidates.length; i++) {
+      const model = candidates[i];
+      if (!model || tried.has(model)) continue;
+      tried.add(model);
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature: 0.35,
+              responseMimeType: 'application/json',
+            },
+          }),
+        }
+      );
+
+      if (res.ok) {
+        const data = await res.json();
+        const raw = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        return json({ ok: true, model, data: JSON.parse(raw || '{}') });
+      }
+
+      lastStatus = res.status;
+      lastDetail = (await res.text().catch(() => '')).slice(0, 300);
+
+      if (res.status === 404 || res.status === 400) {
+        if (i === candidates.length - 1) {
+          const discovered = await discoverFlashModel(apiKey);
+          if (discovered && !tried.has(discovered)) candidates.push(discovered);
+        }
+        continue;
+      }
+      break;
     }
 
-    const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    const parsed = JSON.parse(raw);
-    return json({ ok: true, data: parsed });
+    return json({ error: `Gemini error ${lastStatus}`, detail: lastDetail }, 502);
   } catch (err) {
-    return json({ error: String(err?.message || err) }, 400);
+    return json({ error: String((err as Error)?.message || err) }, 400);
   }
 });
 

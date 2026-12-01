@@ -1,10 +1,11 @@
-// AI-помощник Narxoz Flow (Gemini 2.5 Flash через Google AI Studio или Supabase Edge Function)
+// AI-помощник Narxoz Flow (Gemini Flash Latest через Google AI Studio или Supabase Edge Function)
 // Режим 1: Из текста/слайдов/фото доски -> готовый конспект, задачи и флеш-карточки
 // Режим 2: Из скриншота расписания du.narxoz.kz -> массив пар для 1-клик импорта
 import { CONFIG } from './config.js';
 import { getLang } from './i18n.js';
 
 const KEY_LS = 'nf2_gemini_key';
+const PREFERRED_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 
 export function getLocalGeminiKey() {
   try { return localStorage.getItem(KEY_LS) || ''; } catch { return ''; }
@@ -24,6 +25,75 @@ function fileToBase64(file) {
     reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
     reader.readAsDataURL(file);
   });
+}
+
+function safeParseJson(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(cleaned || '{}');
+}
+
+async function discoverFlashModel(apiKey) {
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const models = (data.models || []).filter((m) =>
+      Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent')
+    );
+    const pick = models.find((m) => /flash/i.test(m.name) && !/image|audio|tts|2\.0|1\.5/i.test(m.name))
+      || models.find((m) => /gemini/i.test(m.name));
+    return pick ? pick.name.replace(/^models\//, '') : null;
+  } catch {
+    return null;
+  }
+}
+
+async function generateWithFallback(apiKey, parts) {
+  const tried = new Set();
+  const candidates = [...PREFERRED_MODELS];
+  let lastErr = '';
+
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    if (!model || tried.has(model)) continue;
+    tried.add(model);
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0.35, responseMimeType: 'application/json' },
+        }),
+      }
+    );
+
+    if (res.ok) {
+      const data = await res.json();
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      return safeParseJson(raw);
+    }
+
+    const errText = await res.text().catch(() => '');
+    lastErr = `Gemini API ${res.status}: ${errText.slice(0, 180)}`;
+
+    // Если модель устарела/недоступна — пробуем следующую или ищем доступную автоматически
+    if (res.status === 404 || res.status === 400) {
+      if (i === candidates.length - 1) {
+        const discovered = await discoverFlashModel(apiKey);
+        if (discovered && !tried.has(discovered)) candidates.push(discovered);
+      }
+      continue;
+    }
+    throw new Error(lastErr);
+  }
+  throw new Error(lastErr || 'Не удалось связаться с Gemini API');
 }
 
 async function callGemini({ mode, text, imageFile, subjectName }) {
@@ -50,24 +120,7 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
         },
       });
     }
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(localKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: { temperature: 0.35, responseMimeType: 'application/json' },
-        }),
-      }
-    );
-    if (!res.ok) {
-      const err = await res.text().catch(() => '');
-      throw new Error(`Gemini API ${res.status}: ${err.slice(0, 120)}`);
-    }
-    const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    return JSON.parse(raw);
+    return generateWithFallback(localKey, parts);
   }
 
   // 2) Иначе пробуем общий серверный Supabase Edge Function (ключ защищён на сервере!)
@@ -93,7 +146,7 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
 export async function generateStudyTopicAI({ text, imageFile, subjectId, subjectName }) {
   const data = await callGemini({ mode: 'study', text, imageFile, subjectName });
   if (!data?.title || !Array.isArray(data.cards)) {
-    throw new Error('AI вернул неполный формат — попробуй дать чуть больше текста');
+    throw new Error('AI вернул неполный формат — попробуй дать чуть больше текста (хотя бы 1–2 предложения по теме)');
   }
   return {
     id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
