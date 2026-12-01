@@ -81,10 +81,15 @@ async function generateWithFallback(apiKey, parts) {
     }
 
     const errText = await res.text().catch(() => '');
-    lastErr = `Gemini API ${res.status}: ${errText.slice(0, 180)}`;
+    lastErr = res.status === 503
+      ? 'Серверы Gemini временно перегружены — попробуй ещё раз через пару секунд.'
+      : res.status === 429
+        ? 'Превышен лимит запросов Free Tier — подожди минуту и попробуй снова.'
+        : `Gemini API ${res.status}: ${errText.slice(0, 180)}`;
 
-    // Если модель устарела/недоступна — пробуем следующую или ищем доступную автоматически
-    if (res.status === 404 || res.status === 400) {
+    // Если модель устарела (404/400), перегружена (503) или лимит (429) — пробуем следующую модель
+    if (res.status === 404 || res.status === 400 || res.status === 503 || res.status === 429) {
+      if (res.status === 503) await new Promise((r) => setTimeout(r, 700));
       if (i === candidates.length - 1) {
         const discovered = await discoverFlashModel(apiKey);
         if (discovered && !tried.has(discovered)) candidates.push(discovered);

@@ -97,7 +97,8 @@ Deno.serve(async (req) => {
       lastStatus = res.status;
       lastDetail = (await res.text().catch(() => '')).slice(0, 300);
 
-      if (res.status === 404 || res.status === 400) {
+      if (res.status === 404 || res.status === 400 || res.status === 503 || res.status === 429) {
+        if (res.status === 503) await new Promise((r) => setTimeout(r, 700));
         if (i === candidates.length - 1) {
           const discovered = await discoverFlashModel(apiKey);
           if (discovered && !tried.has(discovered)) candidates.push(discovered);
