@@ -2,28 +2,46 @@
 <html lang="ru" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#FFFFFF" id="meta-theme-color">
-  <meta name="description" content="Narxoz Flow — расписание, заметки ДЗ, конспекты и отзывы о преподавателях для группы.">
+  <meta name="description" content="Narxoz Flow — студенческая ОС для Narxoz: расписание, дедлайны Canvas, рейтинг преподавателей, умные конспекты, фокус и GPA.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Narxoz Flow">
-  <title>Narxoz Flow — Умный день студента</title>
+  <title>Narxoz Flow — Student OS</title>
+
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+
+  <!-- Премиальная типографика с поддержкой кириллицы и казахского (Onest + JetBrains Mono) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+  <!-- KaTeX для красивых математических формул (с безопасным фоллбэком офлайн) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+
+  <!-- Telegram Mini App SDK (безопасный no-op в обычном браузере / PWA) -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
   <script>
     (function () {
       try {
         var t = localStorage.getItem('nf_theme');
+        if (!t && window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.colorScheme) {
+          t = window.Telegram.WebApp.colorScheme;
+        }
         if (t === 'dark' || t === 'light') {
           document.documentElement.dataset.theme = t;
           var m = document.getElementById('meta-theme-color');
-          if (m) m.content = t === 'dark' ? '#0A0B0E' : '#FFFFFF';
+          if (m) m.content = t === 'dark' ? '#090A0D' : '#FFFFFF';
         }
       } catch (e) {}
     })();
   </script>
+
   <link rel="stylesheet" href="./css/tokens.css">
   <link rel="stylesheet" href="./css/base.css">
   <link rel="stylesheet" href="./css/components.css">
@@ -31,50 +49,61 @@
 <body>
   <header class="topbar">
     <div class="topbar-in">
-      <a class="brand" href="#today" aria-label="Narxoz Flow — Сегодня">
+      <a class="brand" href="#today" aria-label="Narxoz Flow">
         <span class="brand-logo" aria-hidden="true">NF</span>
-        <span class="brand-title">Narxoz Flow</span>
+        <span class="brand-text">
+          <span class="brand-title">Narxoz Flow</span>
+          <span class="brand-sub" id="brand-group-sub">Narxoz · IT</span>
+        </span>
         <span class="brand-tag" id="role-badge" hidden>Admin</span>
       </a>
 
-      <nav class="topnav" aria-label="Навигация">
-        <a href="#today" data-nav="today">Сегодня</a>
-        <a href="#learn" data-nav="learn">Учёба</a>
-        <a href="#tasks" data-nav="tasks">ДЗ и заметки</a>
-        <a href="#focus" data-nav="focus">Фокус</a>
-        <a href="#profile" data-nav="profile">Профиль</a>
+      <nav class="topnav" aria-label="Навигация" id="topnav">
+        <a href="#today" data-nav="today" data-i18n="nav.today">Сегодня</a>
+        <a href="#learn" data-nav="learn" data-i18n="nav.learn">Учёба</a>
+        <a href="#teachers" data-nav="teachers" data-i18n="nav.teachers">Преподы</a>
+        <a href="#tasks" data-nav="tasks" data-i18n="nav.tasks">ДЗ</a>
+        <a href="#focus" data-nav="focus" data-i18n="nav.focus">Фокус и GPA</a>
       </nav>
 
-      <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="Сменить тему">🌙</button>
+      <div class="topbar-actions">
+        <button type="button" class="pill-btn mono" id="lang-btn" aria-label="Язык">RU</button>
+        <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="Сменить тему"></button>
+        <a href="#profile" class="avatar-btn" id="profile-btn" data-nav="profile" aria-label="Профиль">
+          <span id="profile-avatar-initials">NF</span>
+          <span class="avatar-dot" id="sync-dot" title="Локально"></span>
+        </a>
+      </div>
     </div>
   </header>
 
   <main id="app" class="app-main" tabindex="-1"></main>
 
-  <nav class="tabbar" aria-label="Нижнее меню">
+  <nav class="tabbar" aria-label="Нижнее меню" id="tabbar">
     <a href="#today" data-nav="today">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-      <span>Сегодня</span>
+      <span class="tab-ic" data-ic="calendar"></span>
+      <span data-i18n="nav.today">Сегодня</span>
     </a>
     <a href="#learn" data-nav="learn">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      <span>Учёба</span>
+      <span class="tab-ic" data-ic="book"></span>
+      <span data-i18n="nav.learn">Учёба</span>
+    </a>
+    <a href="#teachers" data-nav="teachers">
+      <span class="tab-ic" data-ic="users"></span>
+      <span data-i18n="nav.teachers">Преподы</span>
     </a>
     <a href="#tasks" data-nav="tasks">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-      <span>ДЗ</span>
+      <span class="tab-ic" data-ic="checkSquare"></span>
+      <span data-i18n="nav.tasks">ДЗ</span>
     </a>
     <a href="#focus" data-nav="focus">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6"/></svg>
-      <span>Фокус</span>
-    </a>
-    <a href="#profile" data-nav="profile">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
-      <span>Профиль</span>
+      <span class="tab-ic" data-ic="timer"></span>
+      <span data-i18n="nav.focusShort">Фокус</span>
     </a>
   </nav>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="confetti-layer" class="confetti-layer" aria-hidden="true"></div>
   <div id="sheet-bg" class="sheet-bg" hidden>
     <div id="sheet" class="sheet" role="dialog" aria-modal="true" tabindex="-1"></div>
   </div>

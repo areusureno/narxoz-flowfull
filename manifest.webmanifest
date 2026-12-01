@@ -1,13 +1,13 @@
 {
-  "name": "Narxoz Flow — Умный день студента",
+  "name": "Narxoz Flow — Student OS",
   "short_name": "Narxoz Flow",
-  "description": "Расписание, заметки ДЗ, конспекты с флеш-карточками, отзывы о преподавателях и фокус-таймер.",
+  "description": "Расписание, Canvas дедлайны, RateMyNarxoz, SRS-карточки, AI-конспекты, GPA и трекер пропусков.",
   "lang": "ru",
   "start_url": "./#today",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#FFFFFF",
+  "background_color": "#F6F7F9",
   "theme_color": "#C8102E",
   "icons": [
     { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

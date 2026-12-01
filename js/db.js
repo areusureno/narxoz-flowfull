@@ -1,438 +1,919 @@
-// Гибридный слой данных: мгновенно работает локально,
-// а при заполнении SUPABASE_URL и SUPABASE_ANON_KEY в config.js синхронизирует группу через облако.
+// Гибридный слой данных Narxoz Flow 2.0:
+// - Мгновенно работает локально (без стены логина!) + в Telegram Mini App
+// - Настоящая авторизация через Supabase Auth (JWT + RLS auth.uid())
+// - Настоящая анонимность отзывов через VIEW nf2_public_reviews
+// - Синхронизация личного состояния (задачи, GPA, пропуски, SRS карточки, стрики, кастомное расписание)
 import { CONFIG } from './config.js';
 import { SUBJECTS, DEFAULT_SCHEDULE, DEFAULT_REVIEWS, DEFAULT_TASKS } from '../data/schedule.js';
 import { DEFAULT_TOPICS } from '../data/topics.js';
+import { getTelegramUser } from './telegram.js';
+import { calcNarxozGrade } from './ui.js';
 
 const LS = {
-  users: 'nf_users_v1',
-  session: 'nf_session_v1',
-  schedule: 'nf_schedule_v1',
-  banner: 'nf_banner_v1',
-  sharedTasks: 'nf_shared_tasks_v1',
-  reviews: 'nf_reviews_v1',
-  customTopics: 'nf_custom_topics_v1',
-  teachersExtra: 'nf_teachers_extra_v1',
-  personal: 'nf_personal_v1',
+  session: 'nf2_auth_session',
+  profile: 'nf2_profile_local',
+  personal: 'nf2_personal_state',
+  sharedBanner: 'nf2_shared_banner',
+  sharedSchedule: 'nf2_shared_schedule',
+  sharedTasks: 'nf2_shared_tasks',
+  sharedTopics: 'nf2_shared_topics',
+  teachersExtra: 'nf2_teachers_extra',
+  reviews: 'nf2_reviews_cache',
+  helpfulLocal: 'nf2_helpful_votes',
 };
 
-const mem = Object.create(null);
 function read(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
-  } catch { return mem[key] ?? fallback; }
+  } catch { return fallback; }
 }
 function write(key, val) {
-  try { localStorage.setItem(key, JSON.stringify(val)); } catch { mem[key] = val; }
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
 }
 
-export function isCloudEnabled() {
+export function isCloudConfigured() {
   return Boolean(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY);
 }
 
-// Простое хэширование пароля (работает и на http:// в локальной сети, и на https://)
-export async function hashPassword(str) {
-  const salted = `narxoz-flow::${str}`;
-  try {
-    if (crypto && crypto.subtle) {
-      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salted));
-      return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch {}
-  let h = 2166136261;
-  for (let i = 0; i < salted.length; i++) {
-    h ^= salted.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return 'f_' + Math.abs(h).toString(16);
+function baseUrl() {
+  return CONFIG.SUPABASE_URL.replace(/\/$/, '');
 }
 
-// Чистый REST-запрос к Supabase без сторонних SDK
-async function sbFetch(path, { method = 'GET', body, prefer } = {}) {
-  if (!isCloudEnabled()) return null;
+// ── Состояние в памяти ──
+export const db = {
+  session: null, // { access_token, refresh_token, expires_at, user }
+  profile: {
+    displayName: 'Студент',
+    major: 'IT · 1 курс',
+    groupCode: CONFIG.DEFAULT_GROUP,
+    role: 'student',
+    email: '',
+  },
+  cloudSchemaReady: true,
+  banner: '',
+  sharedSchedule: [],
+  sharedTasks: [],
+  sharedTopics: [],
+  teachersExtra: [],
+  reviews: [],
+  helpfulVotes: [],
+  personal: createDefaultPersonal(),
+};
+
+function createDefaultPersonal() {
+  const grades = {};
+  for (const s of SUBJECTS) {
+    grades[s.id] = { rk1: 80, rk2: 85, exam: 85, credits: s.credits || 5, absences: 0, maxAbsences: s.maxAbsences || 6 };
+  }
+  return {
+    tasks: [],
+    doneIds: [],
+    srs: {}, // cardKey -> { reps, interval, dueAt, ease }
+    focusMin: 0,
+    focusBySub: {},
+    focusDays: {}, // 'YYYY-MM-DD' -> minutes
+    grades,
+    customSchedule: null, // если студент настроил своё расписание — массив пар
+    aiTopics: [], // личные темы, созданные через Gemini AI
+    updatedAt: 0,
+  };
+}
+
+// ── Нативные запросы к Supabase Auth & PostgREST ──
+async function authFetch(path, { method = 'POST', body, token } = {}) {
+  if (!isCloudConfigured()) throw new Error('Облако не настроено');
   const headers = {
     apikey: CONFIG.SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}`,
     'Content-Type': 'application/json',
   };
-  if (prefer) headers.Prefer = prefer;
-  const res = await fetch(`${CONFIG.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/${path}`, {
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl()}/auth/v1/${path}`, {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`Supabase ${res.status}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data.error_description || data.msg || data.message || `Auth ${res.status}`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+async function ensureFreshToken() {
+  if (!db.session?.access_token) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (db.session.expires_at && db.session.expires_at - nowSec < 60 && db.session.refresh_token) {
+    try {
+      const refreshed = await authFetch('token?grant_type=refresh_token', {
+        body: { refresh_token: db.session.refresh_token },
+      });
+      saveSession(refreshed);
+    } catch {
+      clearSession();
+      return null;
+    }
+  }
+  return db.session?.access_token || null;
+}
+
+async function restFetch(path, { method = 'GET', body, prefer, requireAuth = false } = {}) {
+  if (!isCloudConfigured()) return null;
+  const token = await ensureFreshToken();
+  if (requireAuth && !token) throw new Error('Нужен вход в аккаунт');
+  const headers = {
+    apikey: CONFIG.SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${token || CONFIG.SUPABASE_ANON_KEY}`,
+    'Content-Type': 'application/json',
+  };
+  if (prefer) headers.Prefer = prefer;
+  const res = await fetch(`${baseUrl()}/rest/v1/${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    const err = new Error(`Supabase ${res.status}: ${txt.slice(0, 140)}`);
+    err.status = res.status;
+    throw err;
+  }
   const txt = await res.text();
   return txt ? JSON.parse(txt) : null;
 }
 
-// Кэш состояния в памяти (сразу заполняется из localStorage)
-export const db = {
-  users: [],
-  currentUser: null,
-  schedule: [],
-  banner: '',
-  sharedTasks: [],
-  reviews: [],
-  customTopics: [],
-  teachersExtra: [],
-  personal: {}, // по логину: { tasks: [], doneIds: [], knownCards: [], focusMin: 0 }
-};
+function saveSession(raw) {
+  if (!raw?.access_token) return;
+  const expiresAt = raw.expires_at || (Math.floor(Date.now() / 1000) + Number(raw.expires_in || 3600));
+  db.session = {
+    access_token: raw.access_token,
+    refresh_token: raw.refresh_token || db.session?.refresh_token || '',
+    expires_at: expiresAt,
+    user: raw.user || db.session?.user || null,
+  };
+  write(LS.session, db.session);
+}
+
+function clearSession() {
+  db.session = null;
+  db.profile.role = 'student';
+  db.profile.email = '';
+  write(LS.session, null);
+  write(LS.profile, db.profile);
+}
+
+// Обработка OAuth-возврата (Google) из URL hash до запуска роутера
+export async function consumeOAuthCallback() {
+  const hash = window.location.hash || '';
+  if (!hash.includes('access_token=')) return false;
+  const params = new URLSearchParams(hash.slice(1));
+  const access_token = params.get('access_token');
+  const refresh_token = params.get('refresh_token') || '';
+  const expires_in = Number(params.get('expires_in') || 3600);
+  if (!access_token) return false;
+  saveSession({ access_token, refresh_token, expires_in });
+  try {
+    const user = await authFetch('user', { method: 'GET', token: access_token });
+    saveSession({ ...db.session, user });
+  } catch {}
+  history.replaceState(null, '', '#today');
+  return true;
+}
 
 export async function initDB() {
-  db.users = read(LS.users, []);
-  // Предустановленный аккаунт админа, чтобы можно было войти сразу
-  if (!db.users.some((u) => u.login === CONFIG.ADMIN_LOGIN)) {
-    const adminHash = await hashPassword(CONFIG.ADMIN_DEFAULT_PASS);
-    db.users.unshift({
-      login: CONFIG.ADMIN_LOGIN,
-      displayName: 'Ерасыл',
-      passHash: adminHash,
-      role: 'admin',
-      loginCount: 1,
-      lastLoginAt: Date.now(),
-      createdAt: Date.now(),
-    });
-    write(LS.users, db.users);
-  }
+  db.session = read(LS.session, null);
+  const savedProfile = read(LS.profile, null);
+  const tgUser = getTelegramUser();
+  db.profile = {
+    displayName: savedProfile?.displayName || tgUser?.displayName || 'Студент',
+    major: savedProfile?.major || 'IT · 1 курс',
+    groupCode: savedProfile?.groupCode || CONFIG.DEFAULT_GROUP,
+    role: 'student', // Роль админа ВСЕГДА подтверждается только с сервера Supabase!
+    email: savedProfile?.email || '',
+  };
 
-  db.schedule = read(LS.schedule, structuredClone(DEFAULT_SCHEDULE));
-  db.banner = read(LS.banner, '');
+  db.banner = read(LS.sharedBanner, '');
+  db.sharedSchedule = read(LS.sharedSchedule, structuredClone(DEFAULT_SCHEDULE));
   db.sharedTasks = read(LS.sharedTasks, structuredClone(DEFAULT_TASKS));
-  db.reviews = read(LS.reviews, structuredClone(DEFAULT_REVIEWS));
-  db.customTopics = read(LS.customTopics, []);
+  db.sharedTopics = read(LS.sharedTopics, []);
   db.teachersExtra = read(LS.teachersExtra, []);
-  db.personal = read(LS.personal, {});
+  db.reviews = read(LS.reviews, structuredClone(DEFAULT_REVIEWS));
+  db.helpfulVotes = read(LS.helpfulLocal, []);
 
-  const savedLogin = read(LS.session, null);
-  if (savedLogin) {
-    db.currentUser = db.users.find((u) => u.login === savedLogin) || null;
-  }
+  const savedPersonal = read(LS.personal, null);
+  db.personal = mergePersonal(createDefaultPersonal(), savedPersonal);
 
-  if (isCloudEnabled()) {
+  await consumeOAuthCallback();
+
+  if (isCloudConfigured()) {
     await syncFromCloud().catch(() => {});
   }
 }
 
+function mergePersonal(base, incoming) {
+  if (!incoming || typeof incoming !== 'object') return base;
+  return {
+    ...base,
+    ...incoming,
+    grades: { ...base.grades, ...(incoming.grades || {}) },
+    srs: { ...(incoming.srs || {}) },
+    focusBySub: { ...(incoming.focusBySub || {}) },
+    focusDays: { ...(incoming.focusDays || {}) },
+    tasks: Array.isArray(incoming.tasks) ? incoming.tasks : [],
+    doneIds: Array.isArray(incoming.doneIds) ? incoming.doneIds : [],
+    aiTopics: Array.isArray(incoming.aiTopics) ? incoming.aiTopics : [],
+  };
+}
+
 export async function syncFromCloud() {
-  if (!isCloudEnabled()) return;
-  const [users, kvs, reviews] = await Promise.all([
-    sbFetch('nf_users?select=*&order=last_login_at.desc'),
-    sbFetch('nf_kv?select=*'),
-    sbFetch('nf_reviews?select=*&order=created_at.desc'),
-  ]);
-  if (Array.isArray(users) && users.length) {
-    db.users = users.map((u) => ({
-      login: u.login,
-      displayName: u.display_name,
-      passHash: u.pass_hash,
-      role: u.role,
-      loginCount: u.login_count,
-      lastLoginAt: new Date(u.last_login_at).getTime(),
-      createdAt: new Date(u.created_at).getTime(),
-    }));
-    write(LS.users, db.users);
-    if (db.currentUser) {
-      db.currentUser = db.users.find((u) => u.login === db.currentUser.login) || db.currentUser;
+  if (!isCloudConfigured()) return;
+  try {
+    const [kvs, teachers, reviews] = await Promise.all([
+      restFetch('nf2_shared_kv?select=*'),
+      restFetch('nf2_teachers?select=*&order=created_at.desc'),
+      restFetch('nf2_public_reviews?select=*&order=created_at.desc'),
+    ]);
+    db.cloudSchemaReady = true;
+
+    if (Array.isArray(kvs)) {
+      for (const row of kvs) {
+        if (row.key === 'banner' && typeof row.value === 'string') { db.banner = row.value; write(LS.sharedBanner, db.banner); }
+        if (row.key === 'schedule' && Array.isArray(row.value)) { db.sharedSchedule = row.value; write(LS.sharedSchedule, db.sharedSchedule); }
+        if (row.key === 'sharedTasks' && Array.isArray(row.value)) { db.sharedTasks = row.value; write(LS.sharedTasks, db.sharedTasks); }
+        if (row.key === 'sharedTopics' && Array.isArray(row.value)) { db.sharedTopics = row.value; write(LS.sharedTopics, db.sharedTopics); }
+      }
     }
-  }
-  if (Array.isArray(kvs)) {
-    for (const row of kvs) {
-      if (row.key === 'schedule' && Array.isArray(row.value)) { db.schedule = row.value; write(LS.schedule, db.schedule); }
-      if (row.key === 'banner' && typeof row.value === 'string') { db.banner = row.value; write(LS.banner, db.banner); }
-      if (row.key === 'sharedTasks' && Array.isArray(row.value)) { db.sharedTasks = row.value; write(LS.sharedTasks, db.sharedTasks); }
-      if (row.key === 'customTopics' && Array.isArray(row.value)) { db.customTopics = row.value; write(LS.customTopics, db.customTopics); }
-      if (row.key === 'teachersExtra' && Array.isArray(row.value)) { db.teachersExtra = row.value; write(LS.teachersExtra, db.teachersExtra); }
+
+    if (Array.isArray(teachers)) {
+      db.teachersExtra = teachers.map((t) => ({
+        id: t.id, subjectId: t.subject_id, name: t.name, role: t.role, room: t.room,
+      }));
+      write(LS.teachersExtra, db.teachersExtra);
     }
-  }
-  if (Array.isArray(reviews) && reviews.length) {
-    db.reviews = reviews.map((r) => ({
-      id: r.id,
-      teacherId: r.teacher_id,
-      rating: r.rating,
-      text: r.text,
-      authorLogin: r.author_login,
-      createdAt: new Date(r.created_at).getTime(),
-    }));
-    write(LS.reviews, db.reviews);
+
+    if (Array.isArray(reviews)) {
+      const cloudMapped = reviews.map((r) => ({
+        id: r.id,
+        teacherId: r.teacher_id,
+        rating: r.rating,
+        clarity: r.clarity ?? r.rating,
+        difficulty: r.difficulty ?? 3,
+        fairness: r.fairness ?? r.rating,
+        wouldTakeAgain: r.would_take_again ?? true,
+        tags: Array.isArray(r.tags) ? r.tags : [],
+        text: r.text,
+        helpfulCount: r.helpful_count || 0,
+        isMine: Boolean(r.is_mine),
+        createdAt: new Date(r.created_at).getTime(),
+      }));
+      // Если в облаке уже есть отзывы — показываем их (и подмешиваем стартовые только если облако совсем пустое)
+      db.reviews = cloudMapped.length ? cloudMapped : structuredClone(DEFAULT_REVIEWS);
+      write(LS.reviews, db.reviews);
+    }
+
+    // Если пользователь авторизован — тянем его профиль и личное состояние
+    if (isAuthenticated()) {
+      await syncAuthenticatedUser();
+    }
+  } catch (err) {
+    if (err?.status === 404 || String(err?.message).includes('42P01')) {
+      db.cloudSchemaReady = false;
+    }
   }
 }
 
-async function saveKV(key, value) {
-  if (!isCloudEnabled()) return;
+async function syncAuthenticatedUser() {
+  const uid = db.session?.user?.id;
+  if (!uid) return;
   try {
-    await sbFetch('nf_kv', {
-      method: 'POST',
-      prefer: 'resolution=merge-duplicates',
-      body: { key, value, updated_at: new Date().toISOString() },
-    });
+    const [profiles, states] = await Promise.all([
+      restFetch(`nf2_profiles?id=eq.${uid}&select=*`, { requireAuth: true }),
+      restFetch(`nf2_user_state?user_id=eq.${uid}&select=*`, { requireAuth: true }),
+    ]);
+    const prof = Array.isArray(profiles) ? profiles[0] : null;
+    if (prof) {
+      db.profile = {
+        displayName: prof.display_name || db.profile.displayName,
+        major: prof.major || db.profile.major,
+        groupCode: prof.group_code || db.profile.groupCode,
+        role: prof.role === 'admin' ? 'admin' : 'student',
+        email: db.session?.user?.email || '',
+      };
+      write(LS.profile, db.profile);
+    }
+    const st = Array.isArray(states) ? states[0] : null;
+    if (st?.state && (st.state.updatedAt || 0) > (db.personal.updatedAt || 0)) {
+      db.personal = mergePersonal(createDefaultPersonal(), st.state);
+      write(LS.personal, db.personal);
+    } else if (!st && db.personal.updatedAt > 0) {
+      await pushPersonalToCloud();
+    }
   } catch {}
 }
 
-// ── Авторизация и журнал логинов ──
-export function getUser() { return db.currentUser; }
-export function isAdmin() { return db.currentUser?.role === 'admin'; }
+// ── Авторизация (Supabase Auth) ──
+export function isAuthenticated() { return Boolean(db.session?.access_token && db.session?.user?.id); }
+export function isAdmin() { return isAuthenticated() && db.profile?.role === 'admin'; }
 
-export async function loginOrRegister({ mode, login, displayName, password }) {
-  const cleanLogin = String(login || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
-  if (cleanLogin.length < 2) return { error: 'Логин — минимум 2 латинские буквы или цифры (например s26077790)' };
-  if (!password || password.length < 3) return { error: 'Пароль — минимум 3 символа' };
+export async function signUpWithEmail({ email, password, displayName }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail.includes('@')) return { error: 'Укажи корректный email (например, name@narxoz.kz)' };
+  if (!password || password.length < 6) return { error: 'Пароль — минимум 6 символов' };
 
-  if (isCloudEnabled()) await syncFromCloud().catch(() => {});
-  const hash = await hashPassword(password);
-  const existing = db.users.find((u) => u.login === cleanLogin);
-
-  if (mode === 'login') {
-    if (!existing) return { error: 'Такого логина ещё нет — переключись на «Регистрация»' };
-    if (existing.passHash !== hash) return { error: 'Неверный пароль' };
-    existing.loginCount = (existing.loginCount || 0) + 1;
-    existing.lastLoginAt = Date.now();
-    write(LS.users, db.users);
-    if (isCloudEnabled()) {
-      await sbFetch('nf_users', {
-        method: 'POST',
-        prefer: 'resolution=merge-duplicates',
-        body: {
-          login: existing.login,
-          display_name: existing.displayName,
-          pass_hash: existing.passHash,
-          role: existing.role,
-          login_count: existing.loginCount,
-          last_login_at: new Date().toISOString(),
-          created_at: new Date(existing.createdAt || Date.now()).toISOString(),
-        },
-      }).catch(() => {});
-    }
-    db.currentUser = existing;
-    write(LS.session, existing.login);
-    return { user: existing };
-  }
-
-  // Регистрация
-  if (existing) return { error: 'Этот логин уже занят — нажми «Войти»' };
-  const name = String(displayName || '').trim() || cleanLogin;
-  const role = cleanLogin === CONFIG.ADMIN_LOGIN ? 'admin' : 'student';
-  const user = {
-    login: cleanLogin,
-    displayName: name,
-    passHash: hash,
-    role,
-    loginCount: 1,
-    lastLoginAt: Date.now(),
-    createdAt: Date.now(),
-  };
-  db.users.unshift(user);
-  write(LS.users, db.users);
-  if (isCloudEnabled()) {
-    await sbFetch('nf_users', {
-      method: 'POST',
-      prefer: 'resolution=merge-duplicates',
+  try {
+    const data = await authFetch('signup', {
       body: {
-        login: user.login,
-        display_name: user.displayName,
-        pass_hash: user.passHash,
-        role: user.role,
-        login_count: 1,
-        last_login_at: new Date().toISOString(),
-        created_at: new Date().toISOString(),
+        email: cleanEmail,
+        password,
+        data: { display_name: String(displayName || '').trim() || cleanEmail.split('@')[0] },
+      },
+    });
+    if (data.access_token) {
+      saveSession(data);
+      db.profile.displayName = String(displayName || '').trim() || db.profile.displayName;
+      db.profile.email = cleanEmail;
+      write(LS.profile, db.profile);
+      await syncFromCloud().catch(() => {});
+      return { ok: true };
+    }
+    return { ok: true, confirmEmail: true };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+export async function signInWithEmail({ email, password }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !password) return { error: 'Заполни email и пароль' };
+  try {
+    const data = await authFetch('token?grant_type=password', {
+      body: { email: cleanEmail, password },
+    });
+    saveSession(data);
+    db.profile.email = cleanEmail;
+    await syncFromCloud().catch(() => {});
+    return { ok: true };
+  } catch (err) {
+    return { error: err.message.includes('Invalid login') ? 'Неверный email или пароль' : err.message };
+  }
+}
+
+export function getGoogleOAuthUrl() {
+  const redirect = encodeURIComponent(window.location.origin + window.location.pathname);
+  return `${baseUrl()}/auth/v1/authorize?provider=google&redirect_to=${redirect}`;
+}
+
+export async function signOut() {
+  const token = db.session?.access_token;
+  if (token) {
+    authFetch('logout', { token }).catch(() => {});
+  }
+  clearSession();
+}
+
+export async function updateLocalProfile({ displayName, major, groupCode }) {
+  if (displayName) db.profile.displayName = displayName.trim();
+  if (major) db.profile.major = major.trim();
+  if (groupCode) db.profile.groupCode = groupCode.trim();
+  write(LS.profile, db.profile);
+
+  if (isAuthenticated() && db.cloudSchemaReady) {
+    await restFetch(`nf2_profiles?id=eq.${db.session.user.id}`, {
+      method: 'PATCH',
+      requireAuth: true,
+      body: {
+        display_name: db.profile.displayName,
+        major: db.profile.major,
+        group_code: db.profile.groupCode,
       },
     }).catch(() => {});
   }
-  db.currentUser = user;
-  write(LS.session, user.login);
-  return { user };
 }
 
-export function logout() {
-  db.currentUser = null;
-  write(LS.session, null);
-}
-
-// ── Личные данные текущего пользователя ──
-export function getPersonal() {
-  const key = db.currentUser?.login || '_guest';
-  if (!db.personal[key]) {
-    db.personal[key] = { tasks: [], doneIds: [], knownCards: [], focusMin: 0 };
+// ── Личное состояние (localStorage + автосинк в Supabase с дебаунсом) ──
+let pushTimer = null;
+function savePersonal() {
+  db.personal.updatedAt = Date.now();
+  write(LS.personal, db.personal);
+  if (isAuthenticated() && db.cloudSchemaReady) {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => { pushPersonalToCloud().catch(() => {}); }, 700);
   }
-  return db.personal[key];
 }
-function savePersonal() { write(LS.personal, db.personal); }
 
-export function toggleTaskDone(taskId) {
-  const p = getPersonal();
-  const idx = p.doneIds.indexOf(taskId);
-  if (idx >= 0) p.doneIds.splice(idx, 1); else p.doneIds.push(taskId);
+async function pushPersonalToCloud() {
+  const uid = db.session?.user?.id;
+  if (!uid || !db.cloudSchemaReady) return;
+  await restFetch('nf2_user_state', {
+    method: 'POST',
+    requireAuth: true,
+    prefer: 'resolution=merge-duplicates',
+    body: {
+      user_id: uid,
+      state: db.personal,
+      updated_at: new Date().toISOString(),
+    },
+  });
+}
+
+// ── Расписание (общие пары группы + персональный конструктор) ──
+export function getSchedule() {
+  return Array.isArray(db.personal.customSchedule) ? db.personal.customSchedule : db.sharedSchedule;
+}
+export function isUsingCustomSchedule() {
+  return Array.isArray(db.personal.customSchedule);
+}
+export function ensureCustomSchedule() {
+  if (!Array.isArray(db.personal.customSchedule)) {
+    db.personal.customSchedule = structuredClone(db.sharedSchedule);
+  }
+  return db.personal.customSchedule;
+}
+export function upsertPersonalLesson(lesson) {
+  const list = ensureCustomSchedule();
+  const idx = list.findIndex((x) => x.id === lesson.id);
+  if (idx >= 0) list[idx] = { ...list[idx], ...lesson };
+  else list.push({ id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, canceled: false, ...lesson });
   savePersonal();
 }
-export function isTaskDone(taskId) {
-  return getPersonal().doneIds.includes(taskId);
+export function deletePersonalLesson(id) {
+  const list = ensureCustomSchedule();
+  db.personal.customSchedule = list.filter((x) => x.id !== id);
+  savePersonal();
+}
+export function replacePersonalSchedule(lessons) {
+  db.personal.customSchedule = lessons.map((l, i) => ({
+    id: l.id || `imp-${Date.now()}-${i}`,
+    day: Math.max(1, Math.min(6, Number(l.day) || 1)),
+    start: l.start || '08:00',
+    end: l.end || '09:15',
+    subjectId: l.subjectId || matchSubjectByName(l.subjectName),
+    room: String(l.room || '').trim() || 'Главный корпус',
+    teacherId: l.teacherId || '',
+    type: l.type || 'Пара',
+    canceled: Boolean(l.canceled),
+  }));
+  savePersonal();
+}
+export function resetPersonalSchedule() {
+  db.personal.customSchedule = null;
+  savePersonal();
+}
+export function matchSubjectByName(name) {
+  const s = String(name || '').toLowerCase();
+  if (/линал|линейн|алгебр|math1001/.test(s)) return 'linalg';
+  if (/матан|анализ|calc|math1002/.test(s)) return 'calc1';
+  if (/алго|программ|java|css1001/.test(s)) return 'algo';
+  if (/этик|письм|ged1111/.test(s)) return 'ethics';
+  if (/иностр|англ|english|enl1010/.test(s)) return 'english';
+  return SUBJECTS[0].id;
 }
 
-export async function addTask({ subjectId, title, note, due, shared }) {
+// Поделиться расписанием с одногруппником в 1 клик (компактный код)
+export function encodeScheduleShare() {
+  const compact = getSchedule().map((l) => [l.day, l.start, l.end, l.subjectId, l.room, l.type, l.teacherId || '']);
+  return btoa(unescape(encodeURIComponent(JSON.stringify(compact))));
+}
+export function decodeScheduleShare(code) {
+  const arr = JSON.parse(decodeURIComponent(escape(atob(String(code || '').trim()))));
+  if (!Array.isArray(arr) || !arr.length) throw new Error('Неверный код расписания');
+  return arr.map((r, i) => ({
+    id: `sh-${Date.now()}-${i}`,
+    day: Number(r[0]) || 1,
+    start: r[1] || '08:00',
+    end: r[2] || '09:15',
+    subjectId: r[3] || SUBJECTS[0].id,
+    room: r[4] || '',
+    type: r[5] || 'Пара',
+    teacherId: r[6] || '',
+    canceled: false,
+  }));
+}
+
+// ── Задачи и Canvas дедлайны ──
+export function getAllTasks() {
+  return [...db.sharedTasks, ...db.personal.tasks];
+}
+export function isTaskDone(id) { return db.personal.doneIds.includes(id); }
+export function toggleTaskDone(id) {
+  const i = db.personal.doneIds.indexOf(id);
+  if (i >= 0) db.personal.doneIds.splice(i, 1);
+  else db.personal.doneIds.push(id);
+  savePersonal();
+  return i < 0;
+}
+export async function addTask({ subjectId, title, note, due, priority = 'med', shared = false }) {
   const item = {
-    id: 't-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+    id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     subjectId,
-    title: title.trim(),
-    note: (note || '').trim(),
+    title: String(title || '').trim(),
+    note: String(note || '').trim(),
     due: due || '',
+    priority,
     shared: Boolean(shared && isAdmin()),
-    author: db.currentUser?.login || 'anon',
   };
   if (item.shared) {
     db.sharedTasks.unshift(item);
     write(LS.sharedTasks, db.sharedTasks);
-    await saveKV('sharedTasks', db.sharedTasks);
+    await adminSaveKV('sharedTasks', db.sharedTasks);
   } else {
-    getPersonal().tasks.unshift(item);
+    db.personal.tasks.unshift(item);
     savePersonal();
   }
   return item;
 }
-
+export function importManyTasks(items) {
+  let added = 0;
+  const existingKeys = new Set(getAllTasks().map((t) => `${t.title.toLowerCase()}|${t.due}`));
+  for (const it of items) {
+    const key = `${String(it.title || '').toLowerCase()}|${it.due || ''}`;
+    if (existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    db.personal.tasks.unshift({
+      id: `cv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      subjectId: it.subjectId || SUBJECTS[0].id,
+      title: String(it.title).trim(),
+      note: String(it.note || '').trim(),
+      due: it.due || '',
+      priority: it.priority || 'med',
+      shared: false,
+    });
+    added++;
+  }
+  if (added) savePersonal();
+  return added;
+}
 export async function deleteTask(id, isShared) {
   if (isShared) {
     if (!isAdmin()) return;
     db.sharedTasks = db.sharedTasks.filter((t) => t.id !== id);
     write(LS.sharedTasks, db.sharedTasks);
-    await saveKV('sharedTasks', db.sharedTasks);
+    await adminSaveKV('sharedTasks', db.sharedTasks);
   } else {
-    const p = getPersonal();
-    p.tasks = p.tasks.filter((t) => t.id !== id);
+    db.personal.tasks = db.personal.tasks.filter((t) => t.id !== id);
     savePersonal();
   }
 }
 
-export function getAllTasks() {
-  return [...db.sharedTasks, ...getPersonal().tasks];
+// ── Умные флеш-карточки (Spaced Repetition SM-2 lite) ──
+export function getFlashState(cardKey) {
+  return db.personal.srs[cardKey] || null;
 }
+export function isFlashMastered(cardKey) {
+  const st = db.personal.srs[cardKey];
+  return Boolean(st && st.reps >= 1 && st.dueAt > Date.now());
+}
+export function rateFlashCard(cardKey, rating) {
+  // rating: 'again' | 'hard' | 'good'
+  const cur = db.personal.srs[cardKey] || { reps: 0, interval: 0, ease: 2.5 };
+  let reps = cur.reps;
+  let interval = cur.interval;
+  let ease = cur.ease || 2.5;
 
-// ── Флеш-карточки и статистика фокуса ──
-export function markFlashCard(cardKey, known) {
-  const p = getPersonal();
-  const set = new Set(p.knownCards);
-  if (known) set.add(cardKey); else set.delete(cardKey);
-  p.knownCards = [...set];
+  if (rating === 'again') {
+    reps = 0;
+    interval = 0;
+    ease = Math.max(1.3, ease - 0.2);
+  } else if (rating === 'hard') {
+    reps = Math.max(1, reps);
+    interval = Math.max(1, Math.round((interval || 1) * 1.2));
+    ease = Math.max(1.3, ease - 0.05);
+  } else {
+    reps += 1;
+    if (reps === 1) interval = 1;
+    else if (reps === 2) interval = 4;
+    else interval = Math.round(interval * ease);
+    ease = Math.min(3.0, ease + 0.1);
+  }
+
+  db.personal.srs[cardKey] = {
+    reps,
+    interval,
+    ease,
+    dueAt: Date.now() + interval * 86400000,
+    lastRated: Date.now(),
+  };
   savePersonal();
 }
-export function isFlashKnown(cardKey) {
-  return getPersonal().knownCards.includes(cardKey);
-}
-export function addFocusMinutes(mins) {
-  const p = getPersonal();
-  p.focusMin = (p.focusMin || 0) + mins;
-  savePersonal();
+export function getSubjectStudyStats(subjectId) {
+  const topics = getTopicsForSubject(subjectId);
+  let total = 0;
+  let mastered = 0;
+  let dueToday = 0;
+  const now = Date.now();
+  for (const tp of topics) {
+    (tp.flash || []).forEach((_, i) => {
+      total++;
+      const st = db.personal.srs[`${tp.id}:${i}`];
+      if (st && st.reps >= 1 && st.dueAt > now) mastered++;
+      else if (st && st.dueAt <= now) dueToday++;
+    });
+  }
+  return { total, mastered, dueToday };
 }
 
-// ── Предметы, преподаватели и темы ──
+// ── GPA, оценки РК1/РК2/Экзамен и Пропуски (Retake Alert) ──
+export function getSubjectGrade(subjectId) {
+  if (!db.personal.grades[subjectId]) {
+    const sub = getSubject(subjectId);
+    db.personal.grades[subjectId] = {
+      rk1: 80, rk2: 85, exam: 85,
+      credits: sub.credits || 5,
+      absences: 0,
+      maxAbsences: sub.maxAbsences || 6,
+    };
+  }
+  return db.personal.grades[subjectId];
+}
+export function updateSubjectGrade(subjectId, patch) {
+  const g = getSubjectGrade(subjectId);
+  Object.assign(g, patch);
+  savePersonal();
+}
+export function computeSemesterGPA() {
+  let weighted = 0;
+  let totalCredits = 0;
+  let scholarshipSafe = true;
+  let retakeRiskCount = 0;
+  const rows = [];
+
+  for (const s of SUBJECTS) {
+    const g = getSubjectGrade(s.id);
+    const admission = (Number(g.rk1) + Number(g.rk2)) / 2;
+    const total = Number(g.rk1) * 0.3 + Number(g.rk2) * 0.3 + Number(g.exam) * 0.4;
+    const failedAdmission = admission < 50;
+    const failedExam = Number(g.exam) < 50;
+    const effectiveTotal = (failedAdmission || failedExam) ? 0 : total;
+    const grade = calcNarxozGrade(effectiveTotal);
+    const credits = Math.max(1, Number(g.credits) || 5);
+    weighted += grade.gpa * credits;
+    totalCredits += credits;
+    if (effectiveTotal < 70) scholarshipSafe = false;
+    if (g.absences >= g.maxAbsences || failedAdmission || failedExam) retakeRiskCount++;
+    rows.push({ subject: s, g, admission, total: effectiveTotal, grade, failedAdmission, failedExam });
+  }
+
+  return {
+    gpa: totalCredits ? weighted / totalCredits : 0,
+    totalCredits,
+    scholarshipSafe,
+    retakeRiskCount,
+    rows,
+  };
+}
+
+// ── Фокус и 7-дневный стрик ──
+export function todayKey(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+export function addFocusMinutes(mins, subjectId = '') {
+  db.personal.focusMin = (db.personal.focusMin || 0) + mins;
+  const k = todayKey(0);
+  db.personal.focusDays[k] = (db.personal.focusDays[k] || 0) + mins;
+  if (subjectId) {
+    db.personal.focusBySub[subjectId] = (db.personal.focusBySub[subjectId] || 0) + mins;
+  }
+  savePersonal();
+}
+export function getFocusStreak() {
+  let streak = 0;
+  for (let i = 0; i < 60; i++) {
+    const mins = db.personal.focusDays[todayKey(-i)] || 0;
+    if (mins > 0) streak++;
+    else if (i > 0) break;
+  }
+  return streak;
+}
+
+// ── Предметы, Темы (статика + общие + личные AI) ──
 export function getSubject(id) {
   return SUBJECTS.find((s) => s.id === id) || SUBJECTS[0];
 }
-export function getTeachersForSubject(subjectId) {
-  const base = getSubject(subjectId).teachers || [];
-  const extra = db.teachersExtra.filter((t) => t.subjectId === subjectId);
-  return [...base, ...extra];
+export function getTopicsForSubject(subjectId) {
+  return [...db.personal.aiTopics, ...db.sharedTopics, ...DEFAULT_TOPICS].filter((t) => t.subjectId === subjectId);
 }
-export function getTeacherById(teacherId) {
+export function getTopicById(id) {
+  return [...db.personal.aiTopics, ...db.sharedTopics, ...DEFAULT_TOPICS].find((t) => t.id === id) || null;
+}
+export function savePersonalAITopic(topic) {
+  db.personal.aiTopics.unshift(topic);
+  savePersonal();
+  return topic;
+}
+export function deletePersonalAITopic(id) {
+  db.personal.aiTopics = db.personal.aiTopics.filter((t) => t.id !== id);
+  savePersonal();
+}
+
+// ── RateMyNarxoz: Преподаватели и честные анонимные отзывы ──
+export function getAllTeachers() {
+  const list = [];
   for (const s of SUBJECTS) {
-    const found = getTeachersForSubject(s.id).find((t) => t.id === teacherId);
-    if (found) return { ...found, subjectId: s.id, subjectName: s.name };
+    const base = (s.teachers || []).map((t) => ({ ...t, subjectId: s.id, subjectName: s.name, subjectShort: s.short, color: s.color }));
+    const extra = db.teachersExtra
+      .filter((t) => t.subjectId === s.id)
+      .map((t) => ({ ...t, subjectName: s.name, subjectShort: s.short, color: s.color }));
+    list.push(...base, ...extra);
   }
-  return null;
+  return list;
+}
+export function getTeachersForSubject(subjectId) {
+  return getAllTeachers().filter((t) => t.subjectId === subjectId);
+}
+export function getTeacherById(id) {
+  return getAllTeachers().find((t) => t.id === id) || null;
+}
+export function getReviewsForTeacher(teacherId) {
+  return db.reviews
+    .filter((r) => r.teacherId === teacherId)
+    .sort((a, b) => (b.helpfulCount || 0) - (a.helpfulCount || 0) || b.createdAt - a.createdAt);
+}
+export function getTeacherStats(teacherId) {
+  const list = getReviewsForTeacher(teacherId);
+  if (!list.length) {
+    return { count: 0, avg: 0, clarity: 0, difficulty: 0, fairness: 0, takeAgainPct: 0, topTags: [] };
+  }
+  const sum = (fn) => list.reduce((acc, r) => acc + fn(r), 0);
+  const tagMap = {};
+  for (const r of list) {
+    for (const tg of r.tags || []) tagMap[tg] = (tagMap[tg] || 0) + 1;
+  }
+  const topTags = Object.entries(tagMap).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  return {
+    count: list.length,
+    avg: sum((r) => r.rating) / list.length,
+    clarity: sum((r) => r.clarity || r.rating) / list.length,
+    difficulty: sum((r) => r.difficulty || 3) / list.length,
+    fairness: sum((r) => r.fairness || r.rating) / list.length,
+    takeAgainPct: Math.round((list.filter((r) => r.wouldTakeAgain !== false).length / list.length) * 100),
+    topTags,
+  };
 }
 
 export async function addTeacher({ subjectId, name, role, room }) {
-  if (!isAdmin()) return;
-  db.teachersExtra.push({
-    id: 't-' + Date.now(),
+  const item = {
+    id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     subjectId,
-    name: name.trim(),
-    role: role.trim() || 'Преподаватель',
-    room: room.trim() || 'Главный корпус',
-  });
-  write(LS.teachersExtra, db.teachersExtra);
-  await saveKV('teachersExtra', db.teachersExtra);
-}
-
-export function getTopicsForSubject(subjectId) {
-  return [...DEFAULT_TOPICS, ...db.customTopics].filter((t) => t.subjectId === subjectId);
-}
-export function getTopicById(id) {
-  return [...DEFAULT_TOPICS, ...db.customTopics].find((t) => t.id === id) || null;
-}
-
-export async function addCustomTopic({ subjectId, title, subtitle, formula, note, q, a }) {
-  if (!isAdmin()) return;
-  const topic = {
-    id: 'ct-' + Date.now(),
-    subjectId,
-    title: title.trim(),
-    subtitle: (subtitle || 'Добавлено админом').trim(),
-    level: 'Новое',
-    cards: [{ title: 'Главное правило / формула', formula: formula.trim(), note: (note || '').trim() }],
-    examples: [],
-    flash: q && a ? [{ q: q.trim(), a: a.trim() }] : [],
+    name: String(name || '').trim(),
+    role: String(role || 'Преподаватель').trim(),
+    room: String(room || 'Главный корпус').trim(),
   };
-  db.customTopics.unshift(topic);
-  write(LS.customTopics, db.customTopics);
-  await saveKV('customTopics', db.customTopics);
-  return topic;
+  db.teachersExtra.unshift(item);
+  write(LS.teachersExtra, db.teachersExtra);
+  if (isAuthenticated() && db.cloudSchemaReady) {
+    await restFetch('nf2_teachers', {
+      method: 'POST',
+      requireAuth: true,
+      body: {
+        id: item.id,
+        subject_id: item.subjectId,
+        name: item.name,
+        role: item.role,
+        room: item.room,
+        created_by: db.session.user.id,
+      },
+    }).catch(() => {});
+  }
+  return item;
 }
 
-// ── Отзывы о преподавателях (анонимны для студентов, автор виден админу) ──
-export function getReviewsForTeacher(teacherId) {
-  return db.reviews.filter((r) => r.teacherId === teacherId).sort((a, b) => b.createdAt - a.createdAt);
-}
-
-export async function addReview({ teacherId, rating, text }) {
+export async function submitReview({ teacherId, rating, clarity, difficulty, fairness, wouldTakeAgain, tags, text }) {
   const rev = {
-    id: 'rev-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+    id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     teacherId,
     rating: Math.max(1, Math.min(5, Number(rating) || 5)),
-    text: text.trim(),
-    authorLogin: db.currentUser?.login || 'unknown',
+    clarity: Math.max(1, Math.min(5, Number(clarity) || 5)),
+    difficulty: Math.max(1, Math.min(5, Number(difficulty) || 3)),
+    fairness: Math.max(1, Math.min(5, Number(fairness) || 5)),
+    wouldTakeAgain: Boolean(wouldTakeAgain),
+    tags: Array.isArray(tags) ? tags.slice(0, 3) : [],
+    text: String(text || '').trim(),
+    helpfulCount: 0,
+    isMine: true,
     createdAt: Date.now(),
   };
-  db.reviews.unshift(rev);
+
+  // Заменяем предыдущий свой отзыв на этого же препода (1 честный отзыв на препода)
+  db.reviews = [rev, ...db.reviews.filter((r) => !(r.teacherId === teacherId && r.isMine))];
   write(LS.reviews, db.reviews);
-  if (isCloudEnabled()) {
-    await sbFetch('nf_reviews', {
+
+  if (isAuthenticated() && db.cloudSchemaReady) {
+    await restFetch('nf2_reviews?on_conflict=teacher_id,user_id', {
       method: 'POST',
+      requireAuth: true,
+      prefer: 'resolution=merge-duplicates',
       body: {
         id: rev.id,
         teacher_id: rev.teacherId,
+        user_id: db.session.user.id,
         rating: rev.rating,
+        clarity: rev.clarity,
+        difficulty: rev.difficulty,
+        fairness: rev.fairness,
+        would_take_again: rev.wouldTakeAgain,
+        tags: rev.tags,
         text: rev.text,
-        author_login: rev.authorLogin,
-        created_at: new Date(rev.createdAt).toISOString(),
       },
     }).catch(() => {});
   }
   return rev;
 }
 
-export async function deleteReview(id) {
-  if (!isAdmin()) return;
-  db.reviews = db.reviews.filter((r) => r.id !== id);
+export async function deleteReview(reviewId) {
+  db.reviews = db.reviews.filter((r) => r.id !== reviewId);
   write(LS.reviews, db.reviews);
-  if (isCloudEnabled()) {
-    await sbFetch(`nf_reviews?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+  if (isAuthenticated() && db.cloudSchemaReady) {
+    await restFetch(`nf2_reviews?id=eq.${encodeURIComponent(reviewId)}`, {
+      method: 'DELETE',
+      requireAuth: true,
+    }).catch(() => {});
   }
 }
 
-// ── Админка: редактирование расписания и баннера ──
-export async function updateLesson(lessonId, patch) {
-  if (!isAdmin()) return;
-  const item = db.schedule.find((l) => l.id === lessonId);
-  if (!item) return;
-  Object.assign(item, patch);
-  write(LS.schedule, db.schedule);
-  await saveKV('schedule', db.schedule);
+export function hasVotedHelpful(reviewId) {
+  return db.helpfulVotes.includes(reviewId);
+}
+export async function toggleHelpfulReview(reviewId) {
+  const rev = db.reviews.find((r) => r.id === reviewId);
+  if (!rev) return;
+  const voted = hasVotedHelpful(reviewId);
+  if (voted) {
+    db.helpfulVotes = db.helpfulVotes.filter((id) => id !== reviewId);
+    rev.helpfulCount = Math.max(0, (rev.helpfulCount || 1) - 1);
+  } else {
+    db.helpfulVotes.push(reviewId);
+    rev.helpfulCount = (rev.helpfulCount || 0) + 1;
+  }
+  write(LS.helpfulLocal, db.helpfulVotes);
+  write(LS.reviews, db.reviews);
+
+  if (isAuthenticated() && db.cloudSchemaReady) {
+    const cnt = await restFetch('rpc/nf2_toggle_helpful', {
+      method: 'POST',
+      requireAuth: true,
+      body: { p_review_id: reviewId },
+    }).catch(() => null);
+    if (typeof cnt === 'number') {
+      rev.helpfulCount = cnt;
+      write(LS.reviews, db.reviews);
+    }
+  }
 }
 
-export async function setBanner(text) {
+export async function reportReview(reviewId) {
+  if (isAuthenticated() && db.cloudSchemaReady) {
+    await restFetch('rpc/nf2_report_review', {
+      method: 'POST',
+      requireAuth: true,
+      body: { p_review_id: reviewId },
+    }).catch(() => {});
+  }
+}
+
+// ── Безопасные админ-действия (проверяются RLS-политикой nf2_is_admin() на сервере!) ──
+async function adminSaveKV(key, value) {
+  if (!isAdmin() || !db.cloudSchemaReady) return;
+  await restFetch('nf2_shared_kv', {
+    method: 'POST',
+    requireAuth: true,
+    prefer: 'resolution=merge-duplicates',
+    body: { key, value, updated_at: new Date().toISOString() },
+  }).catch(() => {});
+}
+
+export async function adminSetBanner(text) {
   if (!isAdmin()) return;
   db.banner = String(text || '').trim();
-  write(LS.banner, db.banner);
-  await saveKV('banner', db.banner);
+  write(LS.sharedBanner, db.banner);
+  await adminSaveKV('banner', db.banner);
+}
+export async function adminUpdateGroupLesson(lessonId, patch) {
+  if (!isAdmin()) return;
+  const item = db.sharedSchedule.find((l) => l.id === lessonId);
+  if (!item) return;
+  Object.assign(item, patch);
+  write(LS.sharedSchedule, db.sharedSchedule);
+  await adminSaveKV('schedule', db.sharedSchedule);
+}
+export async function adminAddSharedTopic({ subjectId, title, subtitle, formula, note, q, a }) {
+  if (!isAdmin()) return;
+  const topic = {
+    id: `ct-${Date.now()}`,
+    subjectId,
+    title: String(title || '').trim(),
+    subtitle: String(subtitle || 'Добавлено куратором').trim(),
+    level: 'Новое',
+    cards: [{ title: 'Главное правило / формула', formula: String(formula || '').trim(), note: String(note || '').trim() }],
+    examples: [],
+    flash: q && a ? [{ q: String(q).trim(), a: String(a).trim() }] : [],
+  };
+  db.sharedTopics.unshift(topic);
+  write(LS.sharedTopics, db.sharedTopics);
+  await adminSaveKV('sharedTopics', db.sharedTopics);
+  return topic;
 }
