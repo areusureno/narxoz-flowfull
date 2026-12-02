@@ -285,12 +285,12 @@ export function renderToday(container) {
 
           <section class="ai-banner">
             <div style="min-width:0">
-              <div class="eyebrow" style="color:var(--violet)">${icon('sparkles', 13)} RateMyNarxoz & AI</div>
-              <h3>Выбираешь препода или готовишься к РК?</h3>
-              <p class="xs muted" style="margin-top:3px">Честные анонимные отзывы и генератор карточек по лекциям.</p>
+              <div class="eyebrow" style="color:var(--violet)">${icon('sparkles', 13)} Банк РК & AI-учёба</div>
+              <h3>Готовишься к РК или Final?</h3>
+              <p class="xs muted" style="margin-top:3px">Смотри, что реально спрашивали на экзаменах, и делай AI-конспекты.</p>
             </div>
             <div class="row" style="gap:8px;width:100%">
-              <a href="#teachers" class="btn btn-sm btn-secondary" style="flex:1">${icon('star', 14)} Преподы</a>
+              <a href="#teachers/bank" class="btn btn-sm btn-secondary" style="flex:1">${icon('shield', 14)} Что спрашивали</a>
               <a href="#learn" class="btn btn-sm btn-ai" style="flex:1">${icon('sparkles', 14)} AI-учёба</a>
             </div>
           </section>

@@ -114,7 +114,11 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
 
   // 1) Если пользователь ввёл свой ключ Google AI Studio — вызываем Gemini напрямую
   if (localKey) {
-    const prompt = mode === 'schedule' ? schedulePrompt() : studyPrompt(subjectName, lang);
+    const prompt = mode === 'schedule'
+      ? schedulePrompt()
+      : mode === 'exam_summary'
+        ? examSummaryPrompt(subjectName, lang)
+        : studyPrompt(subjectName, lang);
     const parts = [{ text: prompt }];
     if (text?.trim()) parts.push({ text: `\n\n--- МАТЕРИАЛ ---\n${text.trim().slice(0, 24000)}` });
     if (imageBase64) {
@@ -186,6 +190,28 @@ export async function parseScheduleScreenshotAI(imageFile) {
   return lessons;
 }
 
+export async function summarizeExamReportsAI({ subjectName, reports }) {
+  if (!Array.isArray(reports) || !reports.length) {
+    throw new Error('Пока нет отчётов для анализа');
+  }
+  const text = reports.slice(0, 25).map((r, i) => [
+    `Отчёт #${i + 1} (${r.examType?.toUpperCase()}, формат: ${r.format}, сложность: ${r.difficulty}/5, препод: ${r.teacherName || 'не указан'}):`,
+    `Вопросы/темы: ${(r.questions || []).join('; ')}`,
+    r.advice ? `Совет: ${r.advice}` : '',
+  ].filter(Boolean).join('\n')).join('\n\n');
+
+  const data = await callGemini({ mode: 'exam_summary', text, subjectName });
+  if (!data?.headline && !Array.isArray(data?.topTopics)) {
+    throw new Error('AI не смог собрать сводку — попробуй ещё раз');
+  }
+  return {
+    headline: String(data.headline || 'Главная сводка по отчётам студентов'),
+    topTopics: Array.isArray(data.topTopics) ? data.topTopics.map(String) : [],
+    traps: Array.isArray(data.traps) ? data.traps.map(String) : [],
+    prepPlan: Array.isArray(data.prepPlan) ? data.prepPlan.map(String) : [],
+  };
+}
+
 function studyPrompt(subjectName, lang) {
   const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
   return `Ты — лучший университетский тьютор Narxoz University.
@@ -209,4 +235,17 @@ function schedulePrompt() {
   ]
 }
 day: 1=Пн .. 6=Сб. Формат времени HH:MM.`;
+}
+
+function examSummaryPrompt(subjectName, lang) {
+  const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — опытный старший студент Narxoz University.
+Ниже даны анонимные отчёты студентов о том, что реально спрашивали на РК и экзаменах по предмету "${subjectName || 'Дисциплина'}".
+Верни СТРОГО JSON на ${l} языке:
+{
+  "headline": "Короткий главный вывод в 1 предложение",
+  "topTopics": ["Тема 1 — почему часто попадается", "... (до 7 самых частых тем)"],
+  "traps": ["На чём чаще всего срезают / главные ловушки (3-5 пунктов)"],
+  "prepPlan": ["Шаг 1", "Шаг 2", "Шаг 3"]
+}`;
 }

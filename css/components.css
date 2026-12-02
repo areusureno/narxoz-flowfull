@@ -415,6 +415,39 @@
   100% { transform: translateY(90vh) rotate(540deg); opacity: 0; }
 }
 
+/* ── Банк «Что спрашивали» ── */
+.exam-q-list {
+  margin: 0; padding-left: 18px;
+  display: flex; flex-direction: column; gap: 5px;
+  font-size: .93rem; line-height: 1.45;
+}
+.exam-q-list li::marker { color: var(--crimson); font-weight: 800; }
+
+/* ── Интерактивный Spotlight-тур (Onboarding) ── */
+.tour-layer { position: fixed; inset: 0; z-index: 75; pointer-events: none; }
+.tour-backdrop { position: fixed; inset: 0; pointer-events: auto; }
+.tour-spot {
+  position: fixed; border-radius: 16px; pointer-events: none;
+  border: 2px solid var(--crimson);
+  box-shadow: 0 0 0 9999px rgba(8, 10, 16, 0.72), 0 0 0 6px rgba(200, 16, 46, 0.28);
+  transition: top .28s cubic-bezier(.2, .85, .3, 1), left .28s cubic-bezier(.2, .85, .3, 1), width .28s cubic-bezier(.2, .85, .3, 1), height .28s cubic-bezier(.2, .85, .3, 1), opacity .2s ease;
+}
+.tour-pop {
+  position: fixed; pointer-events: auto; z-index: 76;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg);
+  padding: 16px; box-shadow: var(--shadow-md);
+  transition: top .26s cubic-bezier(.2, .85, .3, 1), left .26s cubic-bezier(.2, .85, .3, 1);
+}
+.tour-ic {
+  width: 34px; height: 34px; border-radius: 10px; flex: none;
+  display: grid; place-items: center;
+  background: var(--crimson-soft); color: var(--crimson-strong);
+}
+.tour-dots { display: inline-flex; align-items: center; gap: 4px; }
+.tour-dots i { width: 5px; height: 5px; border-radius: 999px; background: var(--line-strong); transition: all .2s ease; }
+.tour-dots i.on { width: 16px; background: var(--crimson); }
+
 @media (min-width: 720px) {
   .subjects-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sheet-bg { align-items: center; }

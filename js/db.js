@@ -20,6 +20,8 @@ const LS = {
   teachersExtra: 'nf2_teachers_extra',
   reviews: 'nf2_reviews_cache',
   helpfulLocal: 'nf2_helpful_votes',
+  examReports: 'nf2_exam_reports_cache',
+  examVotes: 'nf2_exam_helpful_votes',
 };
 
 function read(key, fallback) {
@@ -58,6 +60,8 @@ export const db = {
   teachersExtra: [],
   reviews: [],
   helpfulVotes: [],
+  examReports: [],
+  examVotes: [],
   personal: createDefaultPersonal(),
 };
 
@@ -206,6 +210,8 @@ export async function initDB() {
   db.teachersExtra = read(LS.teachersExtra, []);
   db.reviews = read(LS.reviews, structuredClone(DEFAULT_REVIEWS)).filter((r) => !/^rev-[1-5]$/.test(r.id));
   db.helpfulVotes = read(LS.helpfulLocal, []);
+  db.examReports = read(LS.examReports, []);
+  db.examVotes = read(LS.examVotes, []);
 
   const savedPersonal = read(LS.personal, null);
   db.personal = mergePersonal(createDefaultPersonal(), savedPersonal);
@@ -235,10 +241,11 @@ function mergePersonal(base, incoming) {
 export async function syncFromCloud() {
   if (!isCloudConfigured()) return;
   try {
-    const [kvs, teachers, reviews] = await Promise.all([
+    const [kvs, teachers, reviews, examRows] = await Promise.all([
       restFetch('nf2_shared_kv?select=*'),
       restFetch('nf2_teachers?select=*&order=created_at.desc'),
       restFetch('nf2_public_reviews?select=*&order=created_at.desc'),
+      restFetch('nf2_public_exam_reports?select=*&order=helpful_count.desc,created_at.desc').catch(() => null),
     ]);
     db.cloudSchemaReady = true;
 
@@ -276,6 +283,27 @@ export async function syncFromCloud() {
       // Если в облаке уже есть отзывы — показываем их (и подмешиваем стартовые только если облако совсем пустое)
       db.reviews = cloudMapped.length ? cloudMapped : structuredClone(DEFAULT_REVIEWS);
       write(LS.reviews, db.reviews);
+    }
+
+    if (Array.isArray(examRows)) {
+      db.examReports = examRows.map((r) => ({
+        id: r.id,
+        subjectId: r.subject_id,
+        teacherId: r.teacher_id || '',
+        teacherName: r.teacher_name || '',
+        examType: r.exam_type || 'rk1',
+        format: r.format || 'mixed',
+        semester: r.semester || 'Осень 2026',
+        strictness: r.strictness || 'normal',
+        difficulty: r.difficulty || 3,
+        questions: Array.isArray(r.questions) ? r.questions : [],
+        advice: r.advice || '',
+        authorTag: r.author_tag || '',
+        helpfulCount: r.helpful_count || 0,
+        isMine: Boolean(r.is_mine),
+        createdAt: new Date(r.created_at).getTime(),
+      }));
+      write(LS.examReports, db.examReports);
     }
 
     // Если пользователь авторизован — тянем его профиль и личное состояние
@@ -890,6 +918,132 @@ export async function reportReview(reviewId) {
       method: 'POST',
       requireAuth: true,
       body: { p_review_id: reviewId },
+    }).catch(() => {});
+  }
+}
+
+// ── Банк «Что спрашивали» (РК1 / РК2 / Final / Квизы — 100% анонимно) ──
+export function getExamReports({ subjectId = '', teacherId = '', examType = '', format = '', query = '' } = {}) {
+  const q = String(query || '').trim().toLowerCase();
+  return db.examReports
+    .filter((r) => {
+      if (subjectId && r.subjectId !== subjectId) return false;
+      if (teacherId && r.teacherId !== teacherId) return false;
+      if (examType && r.examType !== examType) return false;
+      if (format && r.format !== format) return false;
+      if (!q) return true;
+      const hay = `${r.teacherName} ${(r.questions || []).join(' ')} ${r.advice} ${r.semester}`.toLowerCase();
+      return hay.includes(q);
+    })
+    .sort((a, b) => (b.helpfulCount || 0) - (a.helpfulCount || 0) || b.createdAt - a.createdAt);
+}
+
+export function getExamReportCountForSubject(subjectId) {
+  return db.examReports.filter((r) => r.subjectId === subjectId).length;
+}
+
+export async function addExamReport({
+  subjectId, teacherId, teacherName, examType, format, semester,
+  strictness, difficulty, questions, advice, authorTag,
+}) {
+  const cleanQuestions = (Array.isArray(questions) ? questions : [])
+    .map((q) => String(q || '').trim().replace(/^[-•*\d.)]+\s*/, ''))
+    .filter((q) => q.length >= 2)
+    .slice(0, 20);
+  if (!cleanQuestions.length) throw new Error('Добавь хотя бы 1 вопрос или тему');
+
+  const tc = teacherId ? getTeacherById(teacherId) : null;
+  const item = {
+    id: `ex-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    subjectId,
+    teacherId: tc?.id || '',
+    teacherName: (tc?.name || String(teacherName || '').trim()),
+    examType: examType || 'rk1',
+    format: format || 'mixed',
+    semester: String(semester || 'Осень 2026').trim(),
+    strictness: strictness || 'normal',
+    difficulty: Math.max(1, Math.min(5, Number(difficulty) || 3)),
+    questions: cleanQuestions,
+    advice: String(advice || '').trim(),
+    authorTag: String(authorTag || '').trim(),
+    helpfulCount: 0,
+    isMine: true,
+    createdAt: Date.now(),
+  };
+
+  db.examReports.unshift(item);
+  write(LS.examReports, db.examReports);
+
+  if (isCloudConfigured()) {
+    await restFetch('nf2_exam_reports', {
+      method: 'POST',
+      body: {
+        id: item.id,
+        subject_id: item.subjectId,
+        teacher_id: item.teacherId,
+        teacher_name: item.teacherName,
+        user_id: isAuthenticated() ? db.session.user.id : null,
+        exam_type: item.examType,
+        format: item.format,
+        semester: item.semester,
+        strictness: item.strictness,
+        difficulty: item.difficulty,
+        questions: item.questions,
+        advice: item.advice,
+        author_tag: item.authorTag,
+      },
+    }).catch(() => {});
+  }
+  return item;
+}
+
+export function hasVotedExamReport(id) {
+  return db.examVotes.includes(id);
+}
+
+export async function toggleExamReportHelpful(id) {
+  const item = db.examReports.find((r) => r.id === id);
+  if (!item) return;
+  const voted = hasVotedExamReport(id);
+  const delta = voted ? -1 : 1;
+  if (voted) {
+    db.examVotes = db.examVotes.filter((x) => x !== id);
+    item.helpfulCount = Math.max(0, (item.helpfulCount || 1) - 1);
+  } else {
+    db.examVotes.push(id);
+    item.helpfulCount = (item.helpfulCount || 0) + 1;
+  }
+  write(LS.examVotes, db.examVotes);
+  write(LS.examReports, db.examReports);
+
+  if (isCloudConfigured()) {
+    const cnt = await restFetch('rpc/nf2_vote_exam_report', {
+      method: 'POST',
+      body: { p_report_id: id, p_delta: delta },
+    }).catch(() => null);
+    if (typeof cnt === 'number') {
+      item.helpfulCount = cnt;
+      write(LS.examReports, db.examReports);
+    }
+  }
+}
+
+export async function flagExamReport(id) {
+  if (isCloudConfigured()) {
+    await restFetch('rpc/nf2_flag_exam_report', {
+      method: 'POST',
+      body: { p_report_id: id },
+    }).catch(() => {});
+  }
+}
+
+export async function deleteExamReport(id) {
+  db.examReports = db.examReports.filter((r) => r.id !== id);
+  write(LS.examReports, db.examReports);
+  if (isAuthenticated()) {
+    await restFetch(`nf2_exam_reports?id=eq.${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      requireAuth: true,
     }).catch(() => {});
   }
 }

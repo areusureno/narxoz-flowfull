@@ -2,6 +2,7 @@
 import { SUBJECTS } from '../../data/schedule.js';
 import {
   getSubject, getTopicsForSubject, getTopicById, getTeachersForSubject, getTeacherStats,
+  getExamReportCountForSubject,
   rateFlashCard, isFlashMastered, getFlashState, getSubjectStudyStats,
   savePersonalAITopic, deletePersonalAITopic,
 } from '../db.js';
@@ -136,6 +137,15 @@ function renderSubjectDetail(container, subjectId) {
         <p class="eyebrow" style="color:${sub.color}">${icon(sub.icon, 14)} ${esc(sub.code)}</p>
         <h1>${esc(sub.name)}</h1>
       </div>
+
+      <a class="ai-banner card-hover" href="#teachers/bank/${sub.id}">
+        <div style="min-width:0">
+          <div class="eyebrow" style="color:var(--crimson-strong)">${icon('shield', 12)} Банк «Что спрашивали»</div>
+          <h3>Вопросы с прошлых РК и Final по курсу (${getExamReportCountForSubject(sub.id)})</h3>
+          <p class="xs muted" style="margin-top:2px">Реальные темы от студентов + AI-сводка, что учить в первую очередь.</p>
+        </div>
+        <span class="btn btn-sm btn-soft">Открыть →</span>
+      </a>
 
       <section class="stack-sm">
         <div class="search-wrap">

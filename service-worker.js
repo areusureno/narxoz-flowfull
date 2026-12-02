@@ -1,4 +1,4 @@
-const CACHE = 'narxoz-flow-v4';
+const CACHE = 'narxoz-flow-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const ASSETS = [
   './js/ui.js',
   './js/ics.js',
   './js/ai.js',
+  './js/tour.js',
   './js/db.js',
   './js/app.js',
   './js/views/today.js',

@@ -2,9 +2,10 @@
 // Ключ GEMINI_API_KEY хранится ТОЛЬКО на сервере в Supabase Secrets:
 //   Edge Functions -> Secrets -> GEMINI_API_KEY
 //
-// Поддерживает 2 режима:
-//   1) mode: 'study'    — текст/конспект/изображение лекции -> структурированная тема (формулы, ловушки, карточки)
-//   2) mode: 'schedule' — скриншот расписания du.narxoz.kz -> JSON массива пар
+// Поддерживает 3 режима:
+//   1) mode: 'study'        — текст/конспект/изображение лекции -> структурированная тема (формулы, ловушки, карточки)
+//   2) mode: 'schedule'     — скриншот расписания du.narxoz.kz -> JSON массива пар
+//   3) mode: 'exam_summary' — сводка по отчётам студентов «Что спрашивали» -> чек-лист подготовки к РК/Final
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -44,7 +45,9 @@ Deno.serve(async (req) => {
     const parts: Array<Record<string, unknown>> = [];
     const prompt = mode === 'schedule'
       ? buildSchedulePrompt()
-      : buildStudyPrompt(subjectName, lang);
+      : mode === 'exam_summary'
+        ? buildExamSummaryPrompt(subjectName, lang)
+        : buildStudyPrompt(subjectName, lang);
 
     parts.push({ text: prompt });
     if (text && String(text).trim()) {
@@ -159,4 +162,18 @@ function buildSchedulePrompt() {
   ]
 }
 Где day: 1=Пн, 2=Вт, 3=Ср, 4=Чт, 5=Пт, 6=Сб. Время в формате HH:MM.`;
+}
+
+function buildExamSummaryPrompt(subjectName: string, lang: string) {
+  const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — опытный старший студент Narxoz University.
+Ниже даны анонимные отчёты студентов о том, что реально спрашивали на РК и экзаменах по предмету "${subjectName || 'Дисциплина'}".
+Проанализируй все отчёты и верни СТРОГО валидный JSON на ${langLabel} языке:
+{
+  "headline": "Короткий вывод в 1 предложение: к чему готовиться в первую очередь",
+  "topTopics": ["Тема 1 — почему часто попадается", "Тема 2", "... (до 7 самых частых тем)"],
+  "traps": ["На чём чаще всего срезают / главные ловушки (3–5 пунктов)"],
+  "prepPlan": ["Шаг 1 (за день до экзамена)", "Шаг 2", "Шаг 3"]
+}
+Опирайся на переданные отчёты студентов, структурируй коротко, чётко и без воды.`;
 }

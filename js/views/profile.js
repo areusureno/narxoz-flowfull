@@ -11,6 +11,7 @@ import { icon } from '../icons.js';
 import { getLang, setLang } from '../i18n.js';
 import { esc, showToast, openSheet, closeSheet } from '../ui.js';
 import { isTelegram } from '../telegram.js';
+import { startOnboardingTour } from '../tour.js';
 
 let authTab = 'login';
 let adminTab = 'schedule';
@@ -107,6 +108,13 @@ export function renderProfile(container, { onRefreshShell, onToggleTheme }) {
               </div>
               <span class="badge ${isTelegram() ? 'badge-green' : 'badge-blue'}">${isTelegram() ? 'Telegram' : 'PWA'}</span>
             </div>
+            <div class="between" style="padding-top:10px;border-top:1px solid var(--line)">
+              <div>
+                <strong class="small">Подсказки для новичков</strong>
+                <div class="xs muted">Быстрый тур по всем фишкам (5 шагов)</div>
+              </div>
+              <button type="button" class="btn btn-sm btn-secondary" id="prof-replay-tour">${icon('sparkles', 14)} Показать</button>
+            </div>
           </section>
 
           <section class="card stack-sm">
@@ -187,6 +195,11 @@ export function renderProfile(container, { onRefreshShell, onToggleTheme }) {
   container.querySelector('#prof-theme')?.addEventListener('click', () => {
     onToggleTheme();
     renderProfile(container, { onRefreshShell, onToggleTheme });
+  });
+
+  container.querySelector('#prof-replay-tour')?.addEventListener('click', () => {
+    location.hash = '#today';
+    setTimeout(() => startOnboardingTour({ force: true }), 180);
   });
 
   container.querySelectorAll('[data-set-lang]').forEach((b) =>

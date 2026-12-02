@@ -10,6 +10,7 @@ import { renderTeachers } from './views/teachers.js';
 import { renderTasks } from './views/tasks.js';
 import { renderFocusHub } from './views/focus.js';
 import { renderProfile } from './views/profile.js';
+import { maybeStartTourOnFirstVisit } from './tour.js';
 
 const appEl = document.getElementById('app');
 
@@ -87,8 +88,10 @@ function render() {
     setTelegramBackButton(true, () => { location.hash = `#learn/${segs[1]}`; });
   } else if (name === 'learn' && segs[1]) {
     setTelegramBackButton(true, () => { location.hash = '#learn'; });
-  } else if (name === 'teachers' && segs[1]) {
-    setTelegramBackButton(true, () => { location.hash = '#teachers'; });
+  } else if (name === 'teachers' && segs[1] && segs[1] !== 'bank' && segs[1] !== 'profs') {
+    setTelegramBackButton(true, () => { location.hash = '#teachers/profs'; });
+  } else if (name === 'teachers' && segs[1] === 'bank' && segs[2]) {
+    setTelegramBackButton(true, () => { location.hash = `#learn/${segs[2]}`; });
   } else if (name === 'profile') {
     setTelegramBackButton(true, () => { location.hash = '#today'; });
   } else {
@@ -97,7 +100,7 @@ function render() {
 
   if (name === 'today') renderToday(appEl);
   else if (name === 'learn') renderLearn(appEl, segs[1], segs[2]);
-  else if (name === 'teachers') renderTeachers(appEl, segs[1]);
+  else if (name === 'teachers') renderTeachers(appEl, segs[1], segs[2]);
   else if (name === 'tasks') renderTasks(appEl);
   else if (name === 'focus') renderFocusHub(appEl);
   else if (name === 'profile') renderProfile(appEl, { onRefreshShell: refreshShellMeta, onToggleTheme: toggleTheme });
@@ -128,6 +131,7 @@ applyStaticTranslations();
 
 initDB().then(() => {
   render();
+  maybeStartTourOnFirstVisit();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./service-worker.js').catch(() => {});
   }
