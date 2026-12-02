@@ -139,9 +139,10 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
       },
       body: JSON.stringify({ mode, text, imageBase64, imageMime, subjectName, lang }),
     });
-    if (res.ok) {
-      const payload = await res.json();
-      if (payload?.ok && payload.data) return payload.data;
+    const payload = await res.json().catch(() => ({}));
+    if (res.ok && payload?.ok && payload.data) return payload.data;
+    if (res.status !== 404 && payload?.error) {
+      throw new Error(payload.error);
     }
   }
 
@@ -204,7 +205,7 @@ function schedulePrompt() {
 Верни СТРОГО JSON:
 {
   "lessons": [
-    { "day": 1, "start": "08:00", "end": "09:15", "subjectName": "Линейная алгебра", "room": "104", "type": "Лекция", "teacherName": "Мекебаев Н.О." }
+    { "day": 1, "start": "08:00", "end": "09:15", "subjectName": "Линейная алгебра", "room": "104", "type": "Лекция", "teacherName": "Мекебаева Жанат Аблузқызы" }
   ]
 }
 day: 1=Пн .. 6=Сб. Формат времени HH:MM.`;

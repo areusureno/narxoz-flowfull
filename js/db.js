@@ -195,10 +195,16 @@ export async function initDB() {
 
   db.banner = read(LS.sharedBanner, '');
   db.sharedSchedule = read(LS.sharedSchedule, structuredClone(DEFAULT_SCHEDULE));
+  // Подтягиваем актуальные ID реальных преподавателей, если в локальном кэше остались старые ID
+  const validTeacherIds = new Set(SUBJECTS.flatMap((s) => (s.teachers || []).map((t) => t.id)));
+  if (db.sharedSchedule.some((l) => l.teacherId && !validTeacherIds.has(l.teacherId))) {
+    db.sharedSchedule = structuredClone(DEFAULT_SCHEDULE);
+    write(LS.sharedSchedule, db.sharedSchedule);
+  }
   db.sharedTasks = read(LS.sharedTasks, structuredClone(DEFAULT_TASKS));
   db.sharedTopics = read(LS.sharedTopics, []);
   db.teachersExtra = read(LS.teachersExtra, []);
-  db.reviews = read(LS.reviews, structuredClone(DEFAULT_REVIEWS));
+  db.reviews = read(LS.reviews, structuredClone(DEFAULT_REVIEWS)).filter((r) => !/^rev-[1-5]$/.test(r.id));
   db.helpfulVotes = read(LS.helpfulLocal, []);
 
   const savedPersonal = read(LS.personal, null);
@@ -443,18 +449,31 @@ export function deletePersonalLesson(id) {
   savePersonal();
 }
 export function replacePersonalSchedule(lessons) {
-  db.personal.customSchedule = lessons.map((l, i) => ({
-    id: l.id || `imp-${Date.now()}-${i}`,
-    day: Math.max(1, Math.min(6, Number(l.day) || 1)),
-    start: l.start || '08:00',
-    end: l.end || '09:15',
-    subjectId: l.subjectId || matchSubjectByName(l.subjectName),
-    room: String(l.room || '').trim() || 'Главный корпус',
-    teacherId: l.teacherId || '',
-    type: l.type || 'Пара',
-    canceled: Boolean(l.canceled),
-  }));
+  db.personal.customSchedule = lessons.map((l, i) => {
+    const subjectId = l.subjectId || matchSubjectByName(l.subjectName);
+    return {
+      id: l.id || `imp-${Date.now()}-${i}`,
+      day: Math.max(1, Math.min(6, Number(l.day) || 1)),
+      start: l.start || '08:00',
+      end: l.end || '09:15',
+      subjectId,
+      room: String(l.room || '').trim() || 'Главный корпус',
+      teacherId: l.teacherId || matchTeacherByName(l.teacherName, subjectId),
+      type: l.type || 'Пара',
+      canceled: Boolean(l.canceled),
+    };
+  });
   savePersonal();
+}
+function matchTeacherByName(name, subjectId) {
+  const q = String(name || '').trim().toLowerCase();
+  if (q) {
+    const surname = q.split(/\s+/)[0];
+    const found = getAllTeachers().find((t) => t.name.toLowerCase().includes(surname));
+    if (found) return found.id;
+  }
+  const subTeachers = getTeachersForSubject(subjectId);
+  return subTeachers[0]?.id || '';
 }
 export function resetPersonalSchedule() {
   db.personal.customSchedule = null;

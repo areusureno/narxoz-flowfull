@@ -154,7 +154,7 @@ function buildSchedulePrompt() {
       "subjectName": "Линейная алгебра",
       "room": "104",
       "type": "Лекция",
-      "teacherName": "Мекебаев Н.О."
+      "teacherName": "Мекебаева Жанат Аблузқызы"
     }
   ]
 }
