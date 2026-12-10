@@ -1,4 +1,4 @@
-const CACHE = 'narxoz-flow-v5';
+const CACHE = 'narxoz-flow-v12';
 const ASSETS = [
   './',
   './index.html',
@@ -22,6 +22,10 @@ const ASSETS = [
   './js/ai.js',
   './js/tour.js',
   './js/db.js',
+  './js/courses.js',
+  './js/auth-gate.js',
+  './js/connectors/canvas.js',
+  './js/connectors/du.js',
   './js/app.js',
   './js/views/today.js',
   './js/views/learn.js',
@@ -53,9 +57,10 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Network-first для HTML/JS/CSS, чтобы обновления всегда прилетали сразу, с офлайн-фоллбэком из кэша
+  if (url.pathname.startsWith('/api/')) return;
+  // Network-first (no-cache) для HTML/JS/CSS, чтобы обновления всегда прилетали синхронно, с офлайн-фоллбэком
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();

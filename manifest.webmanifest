@@ -1,14 +1,14 @@
 {
-  "name": "Narxoz Flow — Student OS",
+  "name": "Narxoz Flow 3.0 — Student OS",
   "short_name": "Narxoz Flow",
-  "description": "Расписание, Canvas дедлайны, RateMyNarxoz, SRS-карточки, AI-конспекты, GPA и трекер пропусков.",
+  "description": "Расписание, синхронизация Canvas и DU, горящие ДЗ, AI-тьютор и конспекты, Банк РК, GPA и Focus 2.0.",
   "lang": "ru",
   "start_url": "./#today",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#F6F7F9",
-  "theme_color": "#C8102E",
+  "background_color": "#020203",
+  "theme_color": "#020203",
   "icons": [
     { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

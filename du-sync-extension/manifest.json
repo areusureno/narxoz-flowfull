@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Narxoz Flow DU Sync",
+  "version": "1.0.0",
+  "description": "1-клик синхронизация ВСК-1, посещаемости (п/нб), расписания и уведомлений из du.narxoz.kz в Narxoz Flow 3.0 без передачи пароля.",
+  "icons": {
+    "128": "icon.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": "icon.png",
+    "default_title": "Narxoz Flow DU Sync"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://du.narxoz.kz/*",
+    "http://localhost:4173/*",
+    "http://127.0.0.1:4173/*",
+    "https://*.github.io/*",
+    "https://*.vercel.app/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost:4173/*",
+        "http://127.0.0.1:4173/*",
+        "https://*.github.io/*",
+        "https://*.vercel.app/*"
+      ],
+      "js": ["bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

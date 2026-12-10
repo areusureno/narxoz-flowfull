@@ -75,12 +75,18 @@ export function celebrateConfetti() {
 export function highlightJava(raw) {
   let code = esc(raw);
   const placeholders = [];
-  const keep = (html) => {
-    const idx = placeholders.length;
-    placeholders.push(html);
-    return `\u0000${idx}\u0000`;
+  const toTag = (idx) => {
+    let n = idx;
+    let s = '';
+    do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; } while (n >= 0);
+    return `\u0000JPH${s}JPH\u0000`;
   };
-  // Комментарии и строки прячем первыми
+  const keep = (html) => {
+    const tag = toTag(placeholders.length);
+    placeholders.push([tag, html]);
+    return tag;
+  };
+  // Комментарии и строки прячем первыми (буквенные маркеры не задеваются регэкспом чисел)
   code = code.replace(/(\/\/[^\n]*)/g, (m) => keep(`<span class="tok-cm">${m}</span>`));
   code = code.replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, (m) => keep(`<span class="tok-str">${m}</span>`));
   // Ключевые слова и типы
@@ -89,7 +95,8 @@ export function highlightJava(raw) {
   code = code.replace(/\b(int|long|double|float|boolean|char|byte|short|String|Scanner|System|Math|Arrays|ArrayList)\b/g,
     '<span class="tok-type">$1</span>');
   code = code.replace(/\b(\d+(?:_\d+)*(?:\.\d+)?L?)\b/g, '<span class="tok-num">$1</span>');
-  return code.replace(/\u0000(\d+)\u0000/g, (_, i) => placeholders[Number(i)]);
+  for (const [tag, html] of placeholders) code = code.replace(tag, html);
+  return code;
 }
 
 // Рендер блока формулы / кода с авто-KaTeX (если есть LaTeX) и кнопкой копирования
@@ -129,21 +136,31 @@ export function bindCopyButtons(root) {
 }
 
 export function formatDue(iso) {
-  if (!iso) return { text: '', urgent: false, overdue: false };
+  if (!iso) return { text: '', urgent: false, overdue: false, diffDays: null };
   try {
     const d = new Date(`${iso}T00:00:00`);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const diff = Math.round((d - today) / 86400000);
     const label = d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
-    if (diff < 0) return { text: `${label} (просрочено ${Math.abs(diff)} дн.)`, urgent: true, overdue: true };
-    if (diff === 0) return { text: `${label} · сегодня!`, urgent: true, overdue: false };
-    if (diff === 1) return { text: `${label} · завтра`, urgent: true, overdue: false };
-    if (diff <= 7) return { text: `${label} · через ${diff} дн.`, urgent: false, overdue: false };
-    return { text: label, urgent: false, overdue: false };
+    if (diff < 0) return { text: `${label} (просрочено ${Math.abs(diff)} дн.)`, urgent: true, overdue: true, diffDays: diff };
+    if (diff === 0) return { text: `${label} · сегодня!`, urgent: true, overdue: false, diffDays: 0 };
+    if (diff === 1) return { text: `${label} · завтра`, urgent: true, overdue: false, diffDays: 1 };
+    if (diff <= 3) return { text: `${label} · через ${diff} дн.`, urgent: true, overdue: false, diffDays: diff };
+    if (diff <= 7) return { text: `${label} · через ${diff} дн.`, urgent: false, overdue: false, diffDays: diff };
+    return { text: label, urgent: false, overdue: false, diffDays: diff };
   } catch {
-    return { text: iso, urgent: false, overdue: false };
+    return { text: iso, urgent: false, overdue: false, diffDays: null };
   }
+}
+
+// Определяет, «горит» ли дедлайн (просрочено / сегодня / завтра / <= 3 дней / статус missing в Canvas)
+export function isBurningTask(tk) {
+  if (!tk) return false;
+  if (tk.submissionState === 'missing') return true;
+  if (!tk.due) return false;
+  const d = formatDue(tk.due);
+  return Boolean(d.overdue || (typeof d.diffDays === 'number' && d.diffDays <= 3));
 }
 
 // Официальная шкала оценок вузов РК / Narxoz (ECTS → GPA 4.0)
@@ -167,4 +184,25 @@ export function initialsOf(name) {
   if (!parts.length) return 'NF';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+// Кольцо прогресса в стиле Spatial SuperApp / Apple Fitness (SVG, без зависимостей)
+export function renderRingSVG({ pct = 0, size = 54, stroke = 5.5, color = 'var(--crimson)', label = '', sub = '' } = {}) {
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c * (1 - clamped / 100);
+  return `
+    <div class="ring-box" style="width:${size}px;height:${size}px">
+      <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+        <circle class="ring-track" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${stroke}" />
+        <circle class="ring-fill" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${stroke}"
+          stroke="${color}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" />
+      </svg>
+      <div class="ring-center">
+        <strong>${esc(label)}</strong>
+        ${sub ? `<span>${esc(sub)}</span>` : ''}
+      </div>
+    </div>
+  `;
 }

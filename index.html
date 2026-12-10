@@ -1,25 +1,25 @@
 <!doctype html>
-<html lang="ru" data-theme="light">
+<html lang="ru" data-theme="obsidian">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FFFFFF" id="meta-theme-color">
-  <meta name="description" content="Narxoz Flow — студенческая ОС для Narxoz: расписание, дедлайны Canvas, рейтинг преподавателей, умные конспекты, фокус и GPA.">
+  <meta name="theme-color" content="#020203" id="meta-theme-color">
+  <meta name="description" content="Narxoz Flow 3.0 — единый Student OS для Narxoz: курсы, оценки DU + Canvas, расписание, 55 конспектов, Банк РК, Retake Alert и GPA.">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Narxoz Flow">
-  <title>Narxoz Flow — Student OS</title>
+  <title>Narxoz Flow 3.0 — Student OS</title>
 
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
 
-  <!-- Премиальная типографика с поддержкой кириллицы и казахского (Onest + JetBrains Mono) -->
+  <!-- Типографика с поддержкой кириллицы и казахского (Onest + JetBrains Mono) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Onest:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 
-  <!-- KaTeX для красивых математических формул (с безопасным фоллбэком офлайн) -->
+  <!-- KaTeX для математических формул (с безопасным фоллбэком офлайн) -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
 
@@ -29,15 +29,14 @@
   <script>
     (function () {
       try {
-        var t = localStorage.getItem('nf_theme');
-        if (!t && window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.colorScheme) {
-          t = window.Telegram.WebApp.colorScheme;
+        var raw = localStorage.getItem('nf_theme');
+        if (!raw && window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.colorScheme) {
+          raw = window.Telegram.WebApp.colorScheme;
         }
-        if (t === 'dark' || t === 'light') {
-          document.documentElement.dataset.theme = t;
-          var m = document.getElementById('meta-theme-color');
-          if (m) m.content = t === 'dark' ? '#090A0D' : '#FFFFFF';
-        }
+        var t = (raw === 'light' || raw === 'spatial') ? 'spatial' : 'obsidian';
+        document.documentElement.dataset.theme = t;
+        var m = document.getElementById('meta-theme-color');
+        if (m) m.content = t === 'obsidian' ? '#020203' : '#E2DFD7';
       } catch (e) {}
     })();
   </script>
@@ -53,25 +52,26 @@
         <span class="brand-logo" aria-hidden="true">NF</span>
         <span class="brand-text">
           <span class="brand-title">Narxoz Flow</span>
-          <span class="brand-sub" id="brand-group-sub">Narxoz · IT</span>
+          <span class="brand-sub" id="brand-group-sub">Кибербезопасность · IT-1</span>
         </span>
         <span class="brand-tag" id="role-badge" hidden>Admin</span>
       </a>
 
       <nav class="topnav" aria-label="Навигация" id="topnav">
         <a href="#today" data-nav="today" data-i18n="nav.today">Сегодня</a>
-        <a href="#learn" data-nav="learn" data-i18n="nav.learn">Учёба</a>
-        <a href="#teachers" data-nav="teachers" data-i18n="nav.teachers">Преподы</a>
+        <a href="#learn" data-nav="learn" data-i18n="nav.learn">Курсы</a>
+        <a href="#teachers" data-nav="teachers" data-i18n="nav.teachers">Банк РК</a>
         <a href="#tasks" data-nav="tasks" data-i18n="nav.tasks">ДЗ</a>
-        <a href="#focus" data-nav="focus" data-i18n="nav.focus">Фокус и GPA</a>
+        <a href="#focus" data-nav="focus" data-i18n="nav.focus">GPA и Фокус</a>
       </nav>
 
       <div class="topbar-actions">
+        <button type="button" class="pill-btn pill-btn-crimson" id="login-pill-btn" hidden>Войти</button>
         <button type="button" class="pill-btn mono" id="lang-btn" aria-label="Язык">RU</button>
-        <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="Сменить тему"></button>
+        <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="Сменить стиль Spatial / Obsidian"></button>
         <a href="#profile" class="avatar-btn" id="profile-btn" data-nav="profile" aria-label="Профиль">
           <span id="profile-avatar-initials">NF</span>
-          <span class="avatar-dot" id="sync-dot" title="Локально"></span>
+          <span class="avatar-dot" id="sync-dot" title="Локальный режим"></span>
         </a>
       </div>
     </div>
@@ -85,23 +85,24 @@
       <span data-i18n="nav.today">Сегодня</span>
     </a>
     <a href="#learn" data-nav="learn">
-      <span class="tab-ic" data-ic="book"></span>
-      <span data-i18n="nav.learn">Учёба</span>
+      <span class="tab-ic" data-ic="layers"></span>
+      <span data-i18n="nav.learn">Курсы</span>
     </a>
     <a href="#teachers" data-nav="teachers">
-      <span class="tab-ic" data-ic="users"></span>
-      <span data-i18n="nav.teachers">Преподы</span>
+      <span class="tab-ic" data-ic="shield"></span>
+      <span data-i18n="nav.teachers">Банк РК</span>
     </a>
     <a href="#tasks" data-nav="tasks">
       <span class="tab-ic" data-ic="checkSquare"></span>
       <span data-i18n="nav.tasks">ДЗ</span>
     </a>
     <a href="#focus" data-nav="focus">
-      <span class="tab-ic" data-ic="timer"></span>
-      <span data-i18n="nav.focusShort">Фокус</span>
+      <span class="tab-ic" data-ic="grad"></span>
+      <span data-i18n="nav.focusShort">GPA</span>
     </a>
   </nav>
 
+  <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="confetti-layer" class="confetti-layer" aria-hidden="true"></div>
   <div id="sheet-bg" class="sheet-bg" hidden>

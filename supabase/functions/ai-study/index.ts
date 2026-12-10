@@ -45,9 +45,15 @@ Deno.serve(async (req) => {
     const parts: Array<Record<string, unknown>> = [];
     const prompt = mode === 'schedule'
       ? buildSchedulePrompt()
-      : mode === 'exam_summary'
-        ? buildExamSummaryPrompt(subjectName, lang)
-        : buildStudyPrompt(subjectName, lang);
+      : mode === 'du_grades'
+        ? buildDuGradesPrompt()
+        : mode === 'homework_help'
+          ? buildHomeworkHelpPrompt(subjectName, lang)
+          : mode === 'tutor_chat'
+            ? buildTutorChatPrompt(subjectName, lang)
+            : mode === 'exam_summary'
+              ? buildExamSummaryPrompt(subjectName, lang)
+              : buildStudyPrompt(subjectName, lang);
 
     parts.push({ text: prompt });
     if (text && String(text).trim()) {
@@ -164,6 +170,20 @@ function buildSchedulePrompt() {
 Где day: 1=Пн, 2=Вт, 3=Ср, 4=Чт, 5=Пт, 6=Сб. Время в формате HH:MM.`;
 }
 
+function buildDuGradesPrompt() {
+  return `Распознай оценки (ВСК1 / ВСК2 / Экзамен) и/или посещаемость со скриншота портала Narxoz (du.narxoz.kz, «Оценки (студент)» или «Посещаемость»).
+Верни СТРОГО валидный JSON:
+{
+  "grades": [
+    { "code": "CSS1001-KAZ-3", "courseName": "Алгоритмизация и программирование", "rk1": 85, "rk2": null, "exam": null }
+  ],
+  "attendance": [
+    { "code": "CSS1001-KAZ-3", "courseName": "Алгоритмизация и программирование", "attended": 37, "total": 45, "pct": 88.9 }
+  ]
+}
+Если какого-то балла нет (стоит "-"), ставь null. Числа — без знака %.`;
+}
+
 function buildExamSummaryPrompt(subjectName: string, lang: string) {
   const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
   return `Ты — опытный старший студент Narxoz University.
@@ -176,4 +196,27 @@ function buildExamSummaryPrompt(subjectName: string, lang: string) {
   "prepPlan": ["Шаг 1 (за день до экзамена)", "Шаг 2", "Шаг 3"]
 }
 Опирайся на переданные отчёты студентов, структурируй коротко, чётко и без воды.`;
+}
+
+function buildHomeworkHelpPrompt(subjectName: string, lang: string) {
+  const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — сильный тьютор Narxoz University по курсу "${subjectName || 'Дисциплина'}".
+Помоги студенту разобрать ДЗ из Canvas LMS пошагово и без воды. Верни СТРОГО валидный JSON на ${langLabel} языке:
+{
+  "summary": "Суть задания в 1-2 предложениях",
+  "timeEstimate": "Оценка времени (например 25–40 мин)",
+  "steps": ["Шаг 1", "Шаг 2", "Шаг 3"],
+  "hints": ["Ключевая формула / алгоритм / шаблон (2-4 пункта)"],
+  "pitfalls": ["За что обычно снимают баллы (2-3 пункта)"]
+}`;
+}
+
+function buildTutorChatPrompt(subjectName: string, lang: string) {
+  const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — персональный AI-тьютор Narxoz University по курсу "${subjectName || 'Дисциплина'}".
+Отвечай чётко, понятно и по делу. Верни СТРОГО валидный JSON на ${langLabel} языке:
+{
+  "answer": "Понятный разбор ответа",
+  "followups": ["Короткий следующий вопрос 1", "Короткий вопрос 2"]
+}`;
 }

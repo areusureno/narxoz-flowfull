@@ -1,0 +1,483 @@
+// Коннектор Canvas LMS (canvas.narxoz.kz) -> Narxoz Flow 3.0
+// Работает через Supabase Edge Function `canvas-sync`:
+//   - Полный API-режим (Personal Access Token): курсы, ВСК-2 (30%), Экзамен (40%), ДЗ со статусами, отзывы, файлы/Notion
+//   - Лёгкий режим (.ics URL): автообновляемый Канал календаря без токена
+//   - Аккуратное слияние: НЕ затирает ВСК-1 из DU, личные задачи и 55 встроенных конспектов!
+import { CONFIG } from '../config.js';
+import {
+  db, isAuthenticated, getFreshAccessToken, commitPersonalState,
+  getSubjectGrade, importManyTasks,
+} from '../db.js';
+import { matchCourseByCodeOrName } from '../courses.js';
+import { parseCanvasICS } from '../ics.js';
+import { icon } from '../icons.js';
+import { esc, showToast, openSheet, closeSheet, celebrateConfetti } from '../ui.js';
+import { haptic } from '../telegram.js';
+
+const LOCAL_CREDS_KEY = 'nf3_canvas_local_creds';
+
+function readLocalCreds() {
+  try {
+    const raw = localStorage.getItem(LOCAL_CREDS_KEY);
+    return raw ? JSON.parse(raw) : { token: '', icsUrl: '' };
+  } catch { return { token: '', icsUrl: '' }; }
+}
+
+function writeLocalCreds(obj) {
+  try {
+    if (!obj || (!obj.token && !obj.icsUrl)) localStorage.removeItem(LOCAL_CREDS_KEY);
+    else localStorage.setItem(LOCAL_CREDS_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
+export function isCanvasConnected() {
+  const local = readLocalCreds();
+  return Boolean(db.personal.syncMeta?.canvasConnected || local.token || local.icsUrl);
+}
+
+export function formatRelativeSync(ts) {
+  if (!ts) return 'Ещё не синхронизировано';
+  const diffMin = Math.max(0, Math.round((Date.now() - Number(ts)) / 60000));
+  if (diffMin < 1) return 'Только что';
+  if (diffMin < 60) return `${diffMin} мин назад`;
+  const h = Math.floor(diffMin / 60);
+  if (h < 24) return `${h} ч назад`;
+  return new Date(Number(ts)).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+}
+
+function hasSameOriginProxy() {
+  const h = window.location.hostname;
+  return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.vercel.app') || (!h.endsWith('.github.io') && window.location.protocol.startsWith('http'));
+}
+
+async function callCanvasEdge(payload) {
+  const jwt = await getFreshAccessToken();
+  const tryEndpoint = async (url, includeSupabaseHeaders) => {
+    const headers = { 'Content-Type': 'application/json' };
+    if (includeSupabaseHeaders) {
+      headers.apikey = CONFIG.SUPABASE_ANON_KEY;
+      headers.Authorization = `Bearer ${jwt || CONFIG.SUPABASE_ANON_KEY}`;
+    }
+    return fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
+  };
+
+  let res = null;
+  // На localhost и Vercel сначала пробуем встроенный /api/canvas-sync, а на GitHub Pages — Supabase Edge Function
+  if (hasSameOriginProxy()) {
+    try {
+      const localRes = await tryEndpoint('/api/canvas-sync', false);
+      if (localRes && localRes.status !== 404 && localRes.status !== 405) res = localRes;
+    } catch {}
+  }
+
+  if (!res && CONFIG.CANVAS_EDGE_URL) {
+    try {
+      res = await tryEndpoint(CONFIG.CANVAS_EDGE_URL, true);
+    } catch {
+      res = null;
+    }
+  }
+
+  if (!res || res.status === 404) {
+    throw new Error('EDGE_NOT_DEPLOYED');
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(data.message || data.error || `Canvas Sync HTTP ${res.status}`);
+  }
+  return data;
+}
+
+// ── Мягкое слияние ответа Canvas API с локальным/облачным состоянием ──
+function mergeCanvasApiResponse(data) {
+  const courseIdMap = new Map(); // canvasCourseId -> internal Narxoz Flow courseId
+
+  // 1. Курсы (подхватываем 5 встроенных по коду + добавляем любые новые динамические курсы)
+  const existingCustom = Array.isArray(db.personal.customCourses) ? [...db.personal.customCourses] : [];
+  for (const c of Array.isArray(data.courses) ? data.courses : []) {
+    const matchedId = matchCourseByCodeOrName(`${c.code || ''} ${c.name || ''}`);
+    const normCode = String(c.code || '').replace(/^20\d{4}:/, '').trim();
+    const isKnownBuiltin = ['linalg', 'calc1', 'algo', 'ethics', 'english'].includes(matchedId)
+      && (
+        (matchedId === 'linalg' && /math1001|линал|линейн/i.test(`${normCode} ${c.name}`))
+        || (matchedId === 'calc1' && /math1002|матан|анализ|calc/i.test(`${normCode} ${c.name}`))
+        || (matchedId === 'algo' && /css1001|алго|программ|java/i.test(`${normCode} ${c.name}`))
+        || (matchedId === 'ethics' && /ged1111|этик|письм|ethics/i.test(`${normCode} ${c.name}`))
+        || (matchedId === 'english' && /enl1010|иностр|англ|english/i.test(`${normCode} ${c.name}`))
+      );
+
+    const internalId = isKnownBuiltin ? matchedId : `cv-course-${c.canvasId}`;
+    courseIdMap.set(String(c.canvasId), internalId);
+
+    const idx = existingCustom.findIndex((x) => x.id === internalId || String(x.canvasId) === String(c.canvasId));
+    const entry = {
+      id: internalId,
+      canvasId: String(c.canvasId),
+      code: normCode || c.code || '',
+      name: c.name,
+      short: c.name.length > 18 ? `${c.name.slice(0, 16)}…` : c.name,
+      term: c.term || 'Осень 2026-2027',
+      teacherName: c.teacherName || '',
+    };
+    if (idx >= 0) existingCustom[idx] = { ...existingCustom[idx], ...entry };
+    else existingCustom.push(entry);
+  }
+  db.personal.customCourses = existingCustom;
+
+  // 2. Оценки: обновляем ВСК-2 (rk2) и Экзамен из Canvas, НЕ затирая ВСК-1 из DU (если Canvas его не отдаёт!)
+  const gradesByCourse = data.gradesByCourse || {};
+  for (const [canvasCid, gObj] of Object.entries(gradesByCourse)) {
+    const internalId = courseIdMap.get(String(canvasCid));
+    if (!internalId || !gObj) continue;
+    const g = getSubjectGrade(internalId);
+    if (typeof gObj.rk1 === 'number') {
+      g.rk1 = Math.round(gObj.rk1 * 10) / 10;
+      g.rk1Source = 'canvas';
+    }
+    if (typeof gObj.rk2 === 'number') {
+      g.rk2 = Math.round(gObj.rk2 * 10) / 10;
+      g.rk2Source = 'canvas';
+    } else if (typeof gObj.canvasCurrentScore === 'number' && !g.rk2Source) {
+      g.rk2 = Math.round(gObj.canvasCurrentScore * 10) / 10;
+      g.rk2Source = 'canvas';
+    }
+    if (typeof gObj.exam === 'number') {
+      g.exam = Math.round(gObj.exam * 10) / 10;
+      g.examSource = 'canvas';
+    }
+  }
+
+  // 3. Детальная разбивка заданий по оценкам внутри каждого курса
+  if (data.gradeBreakdownByCourse && typeof data.gradeBreakdownByCourse === 'object') {
+    if (!db.personal.gradeBreakdown) db.personal.gradeBreakdown = {};
+    for (const [canvasCid, items] of Object.entries(data.gradeBreakdownByCourse)) {
+      const internalId = courseIdMap.get(String(canvasCid));
+      if (internalId && Array.isArray(items)) {
+        db.personal.gradeBreakdown[internalId] = items;
+      }
+    }
+  }
+
+  // 4. Задания и дедлайны Canvas (заменяем старые Canvas-задачи, сохраняя все личные!)
+  const manualTasks = (db.personal.tasks || []).filter((t) => t.source !== 'canvas' && !String(t.id || '').startsWith('cv-asg-'));
+  const syncedTasks = [];
+  const doneSet = new Set(db.personal.doneIds || []);
+
+  for (const tk of Array.isArray(data.tasks) ? data.tasks : []) {
+    const internalId = courseIdMap.get(String(tk.canvasCourseId)) || matchCourseByCodeOrName(`${tk.courseCode} ${tk.courseName}`);
+    syncedTasks.push({
+      id: tk.id,
+      subjectId: internalId,
+      title: tk.title,
+      note: tk.note || '',
+      due: tk.due || '',
+      dueTime: tk.dueTime || '',
+      priority: tk.priority || 'med',
+      shared: false,
+      source: 'canvas',
+      score: tk.score,
+      maxScore: tk.maxScore,
+      submissionState: tk.submissionState || 'pending',
+      groupName: tk.groupName || '',
+      groupWeight: tk.groupWeight || 0,
+      htmlUrl: tk.htmlUrl || '',
+      teacherComment: tk.teacherComment || '',
+    });
+    if (tk.autoDone) doneSet.add(tk.id);
+  }
+  db.personal.tasks = [...syncedTasks, ...manualTasks];
+  db.personal.doneIds = [...doneSet];
+
+  // 5. Экзамены (сохраняем DU-экзамены, обновляем Canvas-экзамены)
+  const nonCanvasExams = (db.personal.exams || []).filter((e) => e.source !== 'Canvas');
+  const canvasExams = (Array.isArray(data.exams) ? data.exams : []).map((ex) => ({
+    ...ex,
+    subjectId: courseIdMap.get(String(ex.canvasCourseId)) || matchCourseByCodeOrName(`${ex.courseCode} ${ex.courseName}`),
+  }));
+  db.personal.exams = [...canvasExams, ...nonCanvasExams];
+
+  // 6. Материалы и модули курсов (.pptx, .docx, .pdf, Notion)
+  if (data.materialsByCourse && typeof data.materialsByCourse === 'object') {
+    if (!db.personal.courseMaterials) db.personal.courseMaterials = {};
+    for (const [canvasCid, mats] of Object.entries(data.materialsByCourse)) {
+      const internalId = courseIdMap.get(String(canvasCid));
+      if (internalId && Array.isArray(mats)) {
+        db.personal.courseMaterials[internalId] = mats;
+      }
+    }
+  }
+
+  // 7. Последние оценки и комментарии преподавателей
+  if (Array.isArray(data.recentFeedback)) {
+    db.personal.recentFeedback = data.recentFeedback.map((fb) => ({
+      ...fb,
+      subjectId: courseIdMap.get(String(fb.canvasCourseId)) || matchCourseByCodeOrName(`${fb.courseCode} ${fb.courseName}`),
+    }));
+  }
+
+  // 8. Метаданные синхронизации
+  db.personal.syncMeta = {
+    ...(db.personal.syncMeta || {}),
+    canvasConnected: true,
+    canvasMode: 'api',
+    canvasLastSync: Date.now(),
+    canvasUserName: data.profile?.name || db.personal.syncMeta?.canvasUserName || '',
+    canvasSummary: data.summary || null,
+    semester: data.courses?.[0]?.term || db.personal.syncMeta?.semester || 'Осень 2026-2027',
+  };
+
+  commitPersonalState();
+  return {
+    mode: 'api',
+    coursesCount: data.summary?.coursesCount || (data.courses || []).length,
+    tasksCount: syncedTasks.length,
+    materialsCount: data.summary?.materialsCount || 0,
+    examsCount: canvasExams.length,
+  };
+}
+
+export async function connectAndSyncCanvas({ token = '', icsUrl = '' } = {}) {
+  const cleanToken = String(token || '').trim();
+  const cleanIcs = String(icsUrl || '').trim();
+  const res = await callCanvasEdge({
+    action: 'sync',
+    canvasBaseUrl: CONFIG.CANVAS_DEFAULT_URL,
+    canvasToken: cleanToken || undefined,
+    canvasIcsUrl: cleanIcs || undefined,
+    save: isAuthenticated(),
+  });
+
+  // Если гость ИЛИ синхронизация шла через локальный прокси — сохраняем локально в браузере для 1-клик обновления
+  if ((!isAuthenticated() || !res.savedToCloud) && (cleanToken || cleanIcs)) {
+    writeLocalCreds({ token: cleanToken, icsUrl: cleanIcs });
+  } else if (isAuthenticated() && res.savedToCloud) {
+    writeLocalCreds(null); // токен безопасно лежит в Supabase RLS, в localStorage не дублируем
+  }
+
+  if (res.mode === 'api') {
+    return mergeCanvasApiResponse(res);
+  }
+
+  // Режим Calendar Feed (.ics URL)
+  const parsed = parseCanvasICS(res.icsText || '');
+  const added = importManyTasks(parsed);
+  db.personal.syncMeta = {
+    ...(db.personal.syncMeta || {}),
+    canvasConnected: true,
+    canvasMode: 'ics',
+    canvasLastSync: Date.now(),
+    canvasSummary: { mode: 'ics', eventsCount: parsed.length },
+  };
+  commitPersonalState();
+  return { mode: 'ics', added, totalEvents: parsed.length };
+}
+
+export async function refreshCanvasSync() {
+  const local = readLocalCreds();
+  return connectAndSyncCanvas({
+    token: local.token || '',
+    icsUrl: local.icsUrl || '',
+  });
+}
+
+export async function disconnectCanvas() {
+  writeLocalCreds(null);
+  if (isAuthenticated()) {
+    await callCanvasEdge({ action: 'disconnect' }).catch(() => {});
+  }
+  db.personal.syncMeta = {
+    ...(db.personal.syncMeta || {}),
+    canvasConnected: false,
+    canvasMode: '',
+    canvasLastSync: 0,
+    canvasUserName: '',
+    canvasSummary: null,
+  };
+  commitPersonalState();
+}
+
+// ── Интерактивная шторка подключения и живого синка Canvas LMS ──
+export function openCanvasConnectSheet(onSynced) {
+  let mode = db.personal.syncMeta?.canvasMode === 'ics' ? 'ics' : 'api';
+
+  const draw = () => {
+    const connected = isCanvasConnected();
+    const meta = db.personal.syncMeta || {};
+    const sum = meta.canvasSummary || {};
+
+    openSheet('Синхронизация canvas.narxoz.kz', `
+      <div class="stack">
+        ${connected ? `
+          <div class="card-subtle stack-sm" style="border-color:var(--green)">
+            <div class="between">
+              <span class="badge badge-green">${icon('check', 12)} Canvas подключён (${meta.canvasMode === 'ics' ? '.ics' : 'API'})</span>
+              <span class="xs muted">${esc(formatRelativeSync(meta.canvasLastSync))}</span>
+            </div>
+            ${meta.canvasUserName ? `<strong class="small">${esc(meta.canvasUserName)}</strong>` : ''}
+            ${sum.coursesCount ? `<p class="xs muted">${sum.coursesCount} курсов · ${sum.tasksCount || 0} заданий · ${sum.materialsCount || 0} файлов</p>` : ''}
+            <div class="row" style="gap:8px;margin-top:4px">
+              <button type="button" class="btn btn-sm btn-primary" style="flex:1" id="cv-live-refresh">${icon('rotate', 14)} Обновить сейчас</button>
+              <button type="button" class="btn btn-sm btn-danger" id="cv-live-disconnect">${icon('trash', 14)} Отключить</button>
+            </div>
+          </div>` : ''}
+
+        <div class="seg two">
+          <button type="button" class="${mode === 'api' ? 'active' : ''}" data-cvtab="api">Полный API (Токен)</button>
+          <button type="button" class="${mode === 'ics' ? 'active' : ''}" data-cvtab="ics">Календарь (.ics URL)</button>
+        </div>
+
+        ${mode === 'api' ? `
+          <div class="card-subtle stack-sm">
+            <div class="between">
+              <strong class="small">Как получить токен за 20 секунд:</strong>
+              <a href="${CONFIG.CANVAS_DEFAULT_URL}/profile/settings" target="_blank" rel="noopener noreferrer" class="xs" style="color:var(--crimson-strong);font-weight:800">
+                Открыть Canvas ↗
+              </a>
+            </div>
+            <p class="xs muted" style="line-height:1.5">
+              1. В <strong>canvas.narxoz.kz</strong> открой <strong>Аккаунт → Настройки</strong>.<br>
+              2. Прокрути вниз до <strong>Утверждённые интеграции</strong> → нажми <strong>+ Новый маркер доступа</strong>.<br>
+              3. Укажи цель <code>Narxoz Flow</code> → <strong>Создать маркер</strong> и вставь его сюда.
+            </p>
+          </div>
+
+          <form id="cv-api-form" class="stack-sm">
+            <div class="field">
+              <label for="cv-token-in">Access Token из canvas.narxoz.kz</label>
+              <input class="input mono small" type="password" id="cv-token-in" placeholder="Вставь токен Canvas..." required>
+            </div>
+            <p id="cv-sync-err" class="xs auth-err" hidden></p>
+            <button type="submit" class="btn btn-primary btn-full" id="cv-sync-go">
+              ${icon('link', 15)} Подключить и синхронизировать
+            </button>
+          </form>
+        ` : `
+          <div class="card-subtle stack-sm">
+            <div class="between">
+              <strong class="small">Автообновляемая ссылка календаря:</strong>
+              <a href="${CONFIG.CANVAS_DEFAULT_URL}/calendar" target="_blank" rel="noopener noreferrer" class="xs" style="color:var(--crimson-strong);font-weight:800">
+                Календарь Canvas ↗
+              </a>
+            </div>
+            <p class="xs muted" style="line-height:1.5">
+              Открой <strong>Canvas → Календарь → Канал календаря</strong> и скопируй ссылку <code>https://canvas.narxoz.kz/feeds/calendars/user_...ics</code>.
+            </p>
+          </div>
+
+          <form id="cv-ics-url-form" class="stack-sm">
+            <div class="field">
+              <label for="cv-ics-url-in">Ссылка Канала календаря (.ics)</label>
+              <input class="input mono small" type="url" id="cv-ics-url-in" placeholder="https://canvas.narxoz.kz/feeds/calendars/user_....ics" required>
+            </div>
+            <p id="cv-sync-err" class="xs auth-err" hidden></p>
+            <button type="submit" class="btn btn-primary btn-full" id="cv-sync-go">
+              ${icon('rotate', 15)} Подключить календарь Canvas
+            </button>
+          </form>
+        `}
+
+        <div class="auth-trust" style="margin-top:0">
+          <span style="color:var(--green);flex:none">${icon('lock', 15)}</span>
+          <span class="xs muted">
+            ${isAuthenticated()
+              ? 'Токен хранится в твоей приватной строке Supabase под защитой RLS — доступ есть только у тебя.'
+              : 'Ты в гостевом режиме — токен сохранится только локально в этом браузере. Войди в аккаунт для облачного хранения.'}
+          </span>
+        </div>
+      </div>
+    `, (sh) => {
+      sh.querySelectorAll('[data-cvtab]').forEach((b) =>
+        b.addEventListener('click', () => { mode = b.dataset.cvtab; draw(); })
+      );
+
+      const handleError = (err) => {
+        const errEl = sh.querySelector('#cv-sync-err');
+        const msg = err.message === 'EDGE_NOT_DEPLOYED'
+          ? 'Edge Function canvas-sync ещё не задеплоена в Supabase. Залей файл supabase/functions/canvas-sync/index.ts в Supabase → Edge Functions (и выполни supabase-canvas-sync.sql).'
+          : err.message;
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.hidden = false;
+        } else {
+          showToast(msg, 'error');
+        }
+      };
+
+      sh.querySelector('#cv-live-refresh')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Синхронизируем Canvas…';
+        try {
+          const r = await refreshCanvasSync();
+          closeSheet();
+          celebrateConfetti();
+          showToast(
+            r.mode === 'api'
+              ? `Canvas обновлён: ${r.coursesCount} курсов, ${r.tasksCount} ДЗ, ${r.materialsCount} файлов!`
+              : `Календарь Canvas обновлён (+${r.added} новых дедлайнов)!`,
+            'success'
+          );
+          onSynced?.();
+        } catch (err) {
+          btn.disabled = false;
+          btn.innerHTML = `${icon('rotate', 14)} Обновить сейчас`;
+          handleError(err);
+        }
+      });
+
+      sh.querySelector('#cv-live-disconnect')?.addEventListener('click', async () => {
+        await disconnectCanvas();
+        showToast('Интеграция с Canvas отключена');
+        draw();
+        onSynced?.();
+      });
+
+      sh.querySelector('#cv-api-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const token = sh.querySelector('#cv-token-in').value.trim();
+        const btn = sh.querySelector('#cv-sync-go');
+        const errEl = sh.querySelector('#cv-sync-err');
+        if (!token) return;
+        errEl.hidden = true;
+        btn.disabled = true;
+        btn.textContent = 'Тянем курсы, оценки и файлы с canvas.narxoz.kz…';
+        try {
+          const r = await connectAndSyncCanvas({ token });
+          closeSheet();
+          celebrateConfetti();
+          showToast(`Готово! ${r.coursesCount} курсов · ${r.tasksCount} ДЗ · ${r.materialsCount} файлов из Canvas`, 'success');
+          onSynced?.();
+        } catch (err) {
+          btn.disabled = false;
+          btn.innerHTML = `${icon('link', 15)} Подключить и синхронизировать`;
+          handleError(err);
+        }
+      });
+
+      sh.querySelector('#cv-ics-url-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const icsUrl = sh.querySelector('#cv-ics-url-in').value.trim();
+        const btn = sh.querySelector('#cv-sync-go');
+        const errEl = sh.querySelector('#cv-sync-err');
+        if (!icsUrl) return;
+        errEl.hidden = true;
+        btn.disabled = true;
+        btn.textContent = 'Загружаем календарь Canvas…';
+        try {
+          const r = await connectAndSyncCanvas({ icsUrl });
+          closeSheet();
+          celebrateConfetti();
+          showToast(`Календарь подключён! Найдено ${r.totalEvents} событий (+${r.added} новых)`, 'success');
+          onSynced?.();
+        } catch (err) {
+          btn.disabled = false;
+          btn.innerHTML = `${icon('rotate', 15)} Подключить календарь Canvas`;
+          handleError(err);
+        }
+      });
+    });
+  };
+
+  draw();
+}

@@ -11,6 +11,7 @@ import { calcNarxozGrade } from './ui.js';
 
 const LS = {
   session: 'nf2_auth_session',
+  guestMode: 'nf3_guest_mode',
   profile: 'nf2_profile_local',
   personal: 'nf2_personal_state',
   sharedBanner: 'nf2_shared_banner',
@@ -80,6 +81,27 @@ function createDefaultPersonal() {
     grades,
     customSchedule: null, // если студент настроил своё расписание — массив пар
     aiTopics: [], // личные темы, созданные через Gemini AI
+    // Narxoz Flow 3.0: динамические курсы, материалы Canvas, поурочная посещаемость DU, экзамены, фидбек
+    customCourses: [],
+    courseMaterials: {}, // courseId -> [{ id, module, title, kind, url }]
+    gradeBreakdown: {}, // courseId -> [{ id, title, groupName, groupWeight, bucket, score, maxScore, due, state, comment, htmlUrl }]
+    courseAttendance: {}, // courseId -> { attended, total, pct, sessions: [{ date, time, room, status }] }
+    exams: [], // [{ id, subjectId, title, date, time, room, source, htmlUrl }]
+    recentFeedback: [], // [{ id, subjectId, title, score, maxScore, comment, at, source, htmlUrl }]
+    duNotifications: [], // [{ id, title, body, createdAt }]
+    duMeta: {}, // { fullName, school, program, courseYear, paymentForm, creditsTotal, creditsEarned }
+    syncMeta: {
+      canvasConnected: false,
+      canvasMode: '',
+      canvasLastSync: 0,
+      canvasUserName: '',
+      canvasSummary: null,
+      duConnected: false,
+      duLastSync: 0,
+      duSummary: null,
+      weekNumber: 15,
+      semester: 'Осень 2026-2027',
+    },
     updatedAt: 0,
   };
 }
@@ -177,6 +199,7 @@ export async function consumeOAuthCallback() {
   const expires_in = Number(params.get('expires_in') || 3600);
   if (!access_token) return false;
   saveSession({ access_token, refresh_token, expires_in });
+  exitGuestMode();
   try {
     const user = await authFetch('user', { method: 'GET', token: access_token });
     saveSession({ ...db.session, user });
@@ -191,7 +214,7 @@ export async function initDB() {
   const tgUser = getTelegramUser();
   db.profile = {
     displayName: savedProfile?.displayName || tgUser?.displayName || 'Студент',
-    major: savedProfile?.major || 'IT · 1 курс',
+    major: savedProfile?.major || CONFIG.DEFAULT_MAJOR || '6В06301 · 1 курс',
     groupCode: savedProfile?.groupCode || CONFIG.DEFAULT_GROUP,
     role: 'student', // Роль админа ВСЕГДА подтверждается только с сервера Supabase!
     email: savedProfile?.email || '',
@@ -235,6 +258,15 @@ function mergePersonal(base, incoming) {
     tasks: Array.isArray(incoming.tasks) ? incoming.tasks : [],
     doneIds: Array.isArray(incoming.doneIds) ? incoming.doneIds : [],
     aiTopics: Array.isArray(incoming.aiTopics) ? incoming.aiTopics : [],
+    customCourses: Array.isArray(incoming.customCourses) ? incoming.customCourses : [],
+    courseMaterials: { ...(incoming.courseMaterials || {}) },
+    gradeBreakdown: { ...(incoming.gradeBreakdown || {}) },
+    courseAttendance: { ...(incoming.courseAttendance || {}) },
+    exams: Array.isArray(incoming.exams) ? incoming.exams : [],
+    recentFeedback: Array.isArray(incoming.recentFeedback) ? incoming.recentFeedback : [],
+    duNotifications: Array.isArray(incoming.duNotifications) ? incoming.duNotifications : [],
+    duMeta: { ...(incoming.duMeta || {}) },
+    syncMeta: { ...base.syncMeta, ...(incoming.syncMeta || {}) },
   };
 }
 
@@ -346,13 +378,37 @@ async function syncAuthenticatedUser() {
   } catch {}
 }
 
-// ── Авторизация (Supabase Auth) ──
+// ── Авторизация (Supabase Auth) + Режим просмотра без аккаунта ──
 export function isAuthenticated() { return Boolean(db.session?.access_token && db.session?.user?.id); }
 export function isAdmin() { return isAuthenticated() && db.profile?.role === 'admin'; }
 
+export function isGuestMode() {
+  try { return localStorage.getItem(LS.guestMode) === '1'; } catch { return false; }
+}
+export function enterGuestMode() {
+  try { localStorage.setItem(LS.guestMode, '1'); } catch {}
+}
+export function exitGuestMode() {
+  try { localStorage.removeItem(LS.guestMode); } catch {}
+}
+export function shouldShowAuthGate() {
+  return !isAuthenticated() && !isGuestMode();
+}
+
+// Если студент вводит эску (например s00000000) без @, автоматически добавляем @narxoz.kz
+export function normalizeLoginToEmail(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return clean;
+  if (/^[a-z0-9._-]{3,40}$/i.test(clean)) {
+    return `${clean}@${CONFIG.UNIVERSITY_EMAIL_DOMAIN || 'narxoz.kz'}`;
+  }
+  return clean;
+}
+
 export async function signUpWithEmail({ email, password, displayName }) {
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  if (!cleanEmail.includes('@')) return { error: 'Укажи корректный email (например, name@narxoz.kz)' };
+  const cleanEmail = normalizeLoginToEmail(email);
+  if (!cleanEmail.includes('@')) return { error: 'Укажи свою эску Narxoz (например, s00000000) или email' };
   if (!password || password.length < 6) return { error: 'Пароль — минимум 6 символов' };
 
   try {
@@ -365,31 +421,33 @@ export async function signUpWithEmail({ email, password, displayName }) {
     });
     if (data.access_token) {
       saveSession(data);
+      exitGuestMode();
       db.profile.displayName = String(displayName || '').trim() || db.profile.displayName;
       db.profile.email = cleanEmail;
       write(LS.profile, db.profile);
       await syncFromCloud().catch(() => {});
       return { ok: true };
     }
-    return { ok: true, confirmEmail: true };
+    return { ok: true, confirmEmail: true, resolvedEmail: cleanEmail };
   } catch (err) {
     return { error: err.message };
   }
 }
 
 export async function signInWithEmail({ email, password }) {
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  if (!cleanEmail || !password) return { error: 'Заполни email и пароль' };
+  const cleanEmail = normalizeLoginToEmail(email);
+  if (!cleanEmail || !password) return { error: 'Заполни логин / email и пароль' };
   try {
     const data = await authFetch('token?grant_type=password', {
       body: { email: cleanEmail, password },
     });
     saveSession(data);
+    exitGuestMode();
     db.profile.email = cleanEmail;
     await syncFromCloud().catch(() => {});
     return { ok: true };
   } catch (err) {
-    return { error: err.message.includes('Invalid login') ? 'Неверный email или пароль' : err.message };
+    return { error: err.message.includes('Invalid login') ? 'Неверный логин или пароль' : err.message };
   }
 }
 
@@ -404,6 +462,7 @@ export async function signOut() {
     authFetch('logout', { token }).catch(() => {});
   }
   clearSession();
+  exitGuestMode();
 }
 
 export async function updateLocalProfile({ displayName, major, groupCode }) {
@@ -423,6 +482,25 @@ export async function updateLocalProfile({ displayName, major, groupCode }) {
       },
     }).catch(() => {});
   }
+}
+
+export async function getFreshAccessToken() {
+  return ensureFreshToken();
+}
+
+export async function createTelegramLinkCode() {
+  if (!isAuthenticated()) throw new Error('Сначала войди в облачный аккаунт Narxoz Flow');
+  const code = await restFetch('rpc/nf2_create_tg_link_code', {
+    method: 'POST',
+    requireAuth: true,
+    body: {},
+  });
+  if (!code || typeof code !== 'string') throw new Error('Выполни миграцию supabase-telegram-bot.sql в Supabase');
+  return code;
+}
+
+export function commitPersonalState() {
+  savePersonal();
 }
 
 // ── Личное состояние (localStorage + автосинк в Supabase с дебаунсом) ──
@@ -685,7 +763,9 @@ export function computeSemesterGPA() {
   let retakeRiskCount = 0;
   const rows = [];
 
-  for (const s of SUBJECTS) {
+  const allSubs = [...SUBJECTS, ...(db.personal.customCourses || []).filter((c) => !SUBJECTS.some((s) => s.id === c.id))];
+
+  for (const s of allSubs) {
     const g = getSubjectGrade(s.id);
     const admission = (Number(g.rk1) + Number(g.rk2)) / 2;
     const total = Number(g.rk1) * 0.3 + Number(g.rk2) * 0.3 + Number(g.exam) * 0.4;
@@ -697,7 +777,11 @@ export function computeSemesterGPA() {
     weighted += grade.gpa * credits;
     totalCredits += credits;
     if (effectiveTotal < 70) scholarshipSafe = false;
-    if (g.absences >= g.maxAbsences || failedAdmission || failedExam) retakeRiskCount++;
+    const syncedAtt = db.personal.courseAttendance?.[s.id];
+    const attRisk = syncedAtt && syncedAtt.total > 0
+      ? ((syncedAtt.pct ?? (syncedAtt.attended / syncedAtt.total) * 100) < 80)
+      : (g.absences >= g.maxAbsences);
+    if (attRisk || failedAdmission || failedExam) retakeRiskCount++;
     rows.push({ subject: s, g, admission, total: effectiveTotal, grade, failedAdmission, failedExam });
   }
 
@@ -737,9 +821,11 @@ export function getFocusStreak() {
   return streak;
 }
 
-// ── Предметы, Темы (статика + общие + личные AI) ──
+// ── Предметы, Темы (статика + динамические курсы + общие + личные AI) ──
 export function getSubject(id) {
-  return SUBJECTS.find((s) => s.id === id) || SUBJECTS[0];
+  return SUBJECTS.find((s) => s.id === id)
+    || (db.personal.customCourses || []).find((c) => c.id === id)
+    || SUBJECTS[0];
 }
 export function getTopicsForSubject(subjectId) {
   return [...db.personal.aiTopics, ...db.sharedTopics, ...DEFAULT_TOPICS].filter((t) => t.subjectId === subjectId);

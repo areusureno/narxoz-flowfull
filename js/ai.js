@@ -116,9 +116,15 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
   if (localKey) {
     const prompt = mode === 'schedule'
       ? schedulePrompt()
-      : mode === 'exam_summary'
-        ? examSummaryPrompt(subjectName, lang)
-        : studyPrompt(subjectName, lang);
+      : mode === 'du_grades'
+        ? duGradesPrompt()
+        : mode === 'homework_help'
+          ? homeworkHelpPrompt(subjectName, lang)
+          : mode === 'tutor_chat'
+            ? tutorChatPrompt(subjectName, lang)
+            : mode === 'exam_summary'
+              ? examSummaryPrompt(subjectName, lang)
+              : studyPrompt(subjectName, lang);
     const parts = [{ text: prompt }];
     if (text?.trim()) parts.push({ text: `\n\n--- МАТЕРИАЛ ---\n${text.trim().slice(0, 24000)}` });
     if (imageBase64) {
@@ -190,6 +196,16 @@ export async function parseScheduleScreenshotAI(imageFile) {
   return lessons;
 }
 
+export async function parseDuGradesScreenshotAI(imageFile) {
+  const data = await callGemini({ mode: 'du_grades', imageFile });
+  const grades = Array.isArray(data?.grades) ? data.grades : [];
+  const attendance = Array.isArray(data?.attendance) ? data.attendance : [];
+  if (!grades.length && !attendance.length) {
+    throw new Error('Не удалось распознать оценки или посещаемость на скриншоте DU');
+  }
+  return { grades, attendance };
+}
+
 export async function summarizeExamReportsAI({ subjectName, reports }) {
   if (!Array.isArray(reports) || !reports.length) {
     throw new Error('Пока нет отчётов для анализа');
@@ -209,6 +225,44 @@ export async function summarizeExamReportsAI({ subjectName, reports }) {
     topTopics: Array.isArray(data.topTopics) ? data.topTopics.map(String) : [],
     traps: Array.isArray(data.traps) ? data.traps.map(String) : [],
     prepPlan: Array.isArray(data.prepPlan) ? data.prepPlan.map(String) : [],
+  };
+}
+
+// Эпизод 4: Пошаговый разбор ДЗ из Canvas (план решения + формулы/подсказки + ловушки)
+export async function explainHomeworkAI({ subjectName, title, note = '', due = '' }) {
+  const text = [
+    `Задание: ${title}`,
+    due ? `Дедлайн: ${due}` : '',
+    note ? `Подробности из Canvas: ${note}` : '',
+  ].filter(Boolean).join('\n');
+  const data = await callGemini({ mode: 'homework_help', text, subjectName });
+  if (!data?.summary && !Array.isArray(data?.steps)) {
+    throw new Error('AI не смог разобрать задание — попробуй ещё раз');
+  }
+  return {
+    summary: String(data.summary || 'План выполнения задания'),
+    timeEstimate: String(data.timeEstimate || '30–45 мин'),
+    steps: Array.isArray(data.steps) ? data.steps.map(String) : [],
+    hints: Array.isArray(data.hints) ? data.hints.map(String) : [],
+    pitfalls: Array.isArray(data.pitfalls) ? data.pitfalls.map(String) : [],
+  };
+}
+
+// Эпизод 4: Контекстный AI-тьютор по конкретному курсу
+export async function askCourseTutorAI({ subjectName, courseContext = '', history = [], question }) {
+  const histTxt = history.slice(-6).map((m) => `${m.role === 'user' ? 'Студент' : 'Тьютор'}: ${m.text}`).join('\n');
+  const text = [
+    courseContext ? `Контекст курса: ${courseContext}` : '',
+    histTxt ? `История диалога:\n${histTxt}` : '',
+    `Вопрос студента: ${question}`,
+  ].filter(Boolean).join('\n\n');
+  const data = await callGemini({ mode: 'tutor_chat', text, subjectName });
+  if (!data?.answer) {
+    throw new Error('AI-тьютор вернул пустой ответ — попробуй переформулировать вопрос');
+  }
+  return {
+    answer: String(data.answer).trim(),
+    followups: Array.isArray(data.followups) ? data.followups.map(String).slice(0, 3) : [],
   };
 }
 
@@ -237,6 +291,20 @@ function schedulePrompt() {
 day: 1=Пн .. 6=Сб. Формат времени HH:MM.`;
 }
 
+function duGradesPrompt() {
+  return `Распознай оценки (ВСК1 / ВСК2 / Экзамен) и/или посещаемость со скриншота портала Narxoz (du.narxoz.kz, раздел «Оценки (студент)» или «Посещаемость»).
+Верни СТРОГО валидный JSON:
+{
+  "grades": [
+    { "code": "CSS1001-KAZ-3", "courseName": "Алгоритмизация и программирование", "rk1": 85, "rk2": null, "exam": null }
+  ],
+  "attendance": [
+    { "code": "CSS1001-KAZ-3", "courseName": "Алгоритмизация и программирование", "attended": 37, "total": 45, "pct": 88.9 }
+  ]
+}
+Если какого-то балла нет (стоит "-"), ставь null. Числа — без знака %.`;
+}
+
 function examSummaryPrompt(subjectName, lang) {
   const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
   return `Ты — опытный старший студент Narxoz University.
@@ -247,5 +315,30 @@ function examSummaryPrompt(subjectName, lang) {
   "topTopics": ["Тема 1 — почему часто попадается", "... (до 7 самых частых тем)"],
   "traps": ["На чём чаще всего срезают / главные ловушки (3-5 пунктов)"],
   "prepPlan": ["Шаг 1", "Шаг 2", "Шаг 3"]
+}`;
+}
+
+function homeworkHelpPrompt(subjectName, lang) {
+  const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — сильный тьютор Narxoz University по курсу "${subjectName || 'Дисциплина'}".
+Студент прислал задание/ДЗ из Canvas LMS. Помоги быстро понять, как его решить качественно и без воды.
+Верни СТРОГО валидный JSON на ${l} языке:
+{
+  "summary": "В чём суть задания в 1-2 предложениях",
+  "timeEstimate": "Оценка времени, например: 25–40 мин",
+  "steps": ["Шаг 1: что сделать сначала", "Шаг 2...", "Шаг 3...", "Шаг 4..."],
+  "hints": ["Ключевая формула / алгоритм / шаблон кода / структура эссе (2-4 пункта)"],
+  "pitfalls": ["Частая ошибка, за которую снимают баллы (2-3 пункта)"]
+}`;
+}
+
+function tutorChatPrompt(subjectName, lang) {
+  const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — персональный AI-тьютор Narxoz University по предмету "${subjectName || 'Дисциплина'}".
+Отвечай понятно, структурированно и коротко, как крутой старший студент/ментор. Если просят задачу или проверку кода — давай чёткий разбор.
+Верни СТРОГО валидный JSON на ${l} языке:
+{
+  "answer": "Понятный, чёткий ответ (можно использовать переносы строк и списки, без лишней воды)",
+  "followups": ["Короткий следующий вопрос 1", "Короткий вопрос 2"]
 }`;
 }

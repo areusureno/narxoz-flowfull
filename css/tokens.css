@@ -1,87 +1,115 @@
-/* Дизайн-токены Narxoz Flow 2.0: Apple / Linear эстетика + фирменный Narxoz Crimson */
-:root, html[data-theme="light"] {
+/* Narxoz Flow 3.0 — Две фирменные темы (оптимизированы под 60fps в Safari/iOS):
+   1) Spatial Warm (data-theme="spatial" / "light") — мягкая приглушённая светлая тема
+   2) Obsidian Pitch (data-theme="obsidian" / "dark") — сверхглубокий чистый чёрный OLED + яркие акценты */
+
+:root,
+html[data-theme="light"],
+html[data-theme="spatial"] {
   color-scheme: light;
-  --page-max: 1120px;
-  --tabbar-h: 66px;
+  --page-max: 1160px;
+  --tabbar-h: 68px;
 
   --font: "Onest", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Onest", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --bg: #F6F7F9;
-  --surface: #FFFFFF;
-  --surface-2: #F0F2F6;
-  --surface-3: #E4E7EE;
-  --bar-bg: rgba(255, 255, 255, 0.84);
-  --line: rgba(15, 23, 42, 0.08);
-  --line-strong: rgba(15, 23, 42, 0.16);
+  /* Приглушённый тёплый фон без бликов */
+  --bg: #E2DFD7;
+  --bg-mesh:
+    radial-gradient(760px 420px at 8% 0%, rgba(196, 18, 48, 0.065), transparent 60%),
+    radial-gradient(640px 380px at 94% 6%, rgba(109, 40, 217, 0.05), transparent 58%);
+  --bg-grid: none;
 
-  --ink: #0F131A;
-  --ink-2: #525B6B;
-  --ink-3: #8791A3;
+  --surface: #EFECE5;
+  --surface-solid: #EFECE5;
+  --surface-2: #E5E1D8;
+  --surface-3: #D8D3C7;
+  --bar-bg: rgba(226, 223, 215, 0.88);
+  --card-rim: inset 0 1px 0 rgba(255, 253, 248, 0.55);
 
-  --crimson: #C8102E;
-  --crimson-strong: #A30B24;
-  --crimson-soft: rgba(200, 16, 46, 0.09);
-  --crimson-border: rgba(200, 16, 46, 0.22);
-  --crimson-ink: #FFFFFF;
+  --line: rgba(28, 25, 23, 0.10);
+  --line-strong: rgba(28, 25, 23, 0.18);
 
-  --green: #0D9668;
-  --green-soft: rgba(13, 150, 104, 0.11);
-  --amber: #D97706;
-  --amber-soft: rgba(217, 119, 6, 0.12);
-  --blue: #2563EB;
-  --blue-soft: rgba(37, 99, 235, 0.10);
-  --violet: #7C3AED;
-  --violet-soft: rgba(124, 58, 237, 0.11);
+  --ink: #1A1816;
+  --ink-2: #524D47;
+  --ink-3: #7D766E;
 
-  --r-xs: 8px;
-  --r-sm: 12px;
-  --r-md: 16px;
-  --r-lg: 20px;
-  --r-xl: 26px;
+  --crimson: #C41230;
+  --crimson-strong: #9E0D26;
+  --crimson-soft: rgba(196, 18, 48, 0.11);
+  --crimson-border: rgba(196, 18, 48, 0.26);
+  --crimson-ink: #FFFDFB;
 
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 4px 16px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 14px 36px rgba(15, 23, 42, 0.09);
-  --shadow-crimson: 0 12px 28px rgba(200, 16, 46, 0.24);
-  --hero-card: linear-gradient(135deg, #D41333 0%, #9E0A23 55%, #7C081C 100%);
-  --ai-grad: linear-gradient(135deg, #2563EB 0%, #7C3AED 55%, #C8102E 100%);
+  --green: #047857;
+  --green-soft: rgba(4, 120, 87, 0.12);
+  --amber: #B45309;
+  --amber-soft: rgba(180, 83, 9, 0.13);
+  --blue: #1D4ED8;
+  --blue-soft: rgba(29, 78, 216, 0.11);
+  --violet: #6D28D9;
+  --violet-soft: rgba(109, 40, 217, 0.12);
+
+  --r-xs: 9px;
+  --r-sm: 13px;
+  --r-md: 17px;
+  --r-lg: 22px;
+  --r-xl: 28px;
+
+  --shadow-xs: 0 1px 4px rgba(28, 25, 23, 0.06), var(--card-rim);
+  --shadow-sm: 0 8px 22px rgba(28, 25, 23, 0.09), var(--card-rim);
+  --shadow-md: 0 16px 38px rgba(28, 25, 23, 0.14), var(--card-rim);
+  --shadow-crimson: 0 12px 28px rgba(196, 18, 48, 0.24);
+
+  --hero-card: linear-gradient(135deg, #CF1435 0%, #A60D28 54%, #72081B 100%);
+  --ai-grad: linear-gradient(135deg, #2563EB 0%, #7C3AED 52%, #C41230 100%);
+  --ring-track: rgba(28, 25, 23, 0.12);
 }
 
-html[data-theme="dark"] {
+html[data-theme="dark"],
+html[data-theme="obsidian"] {
   color-scheme: dark;
-  --bg: #090A0D;
-  --surface: #12141A;
-  --surface-2: #191C24;
-  --surface-3: #222631;
-  --bar-bg: rgba(14, 16, 21, 0.84);
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
+  /* Сверхглубокий чистый чёрный OLED (#020203) + сочные акценты без синевы */
+  --bg: #020203;
+  --bg-mesh:
+    radial-gradient(760px 420px at 8% -8%, rgba(255, 36, 78, 0.095), transparent 58%),
+    radial-gradient(640px 380px at 94% 4%, rgba(168, 85, 247, 0.055), transparent 56%);
+  --bg-grid: none;
 
-  --ink: #F4F6FA;
-  --ink-2: #9BA3B5;
-  --ink-3: #666E80;
+  --surface: #0A0A0C;
+  --surface-solid: #0A0A0C;
+  --surface-2: #121215;
+  --surface-3: #1A1A1E;
+  --bar-bg: rgba(4, 4, 6, 0.88);
+  --card-rim: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 
-  --crimson: #E61D3F;
-  --crimson-strong: #FF4D6A;
-  --crimson-soft: rgba(230, 29, 63, 0.16);
-  --crimson-border: rgba(255, 77, 106, 0.28);
+  --line: rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.14);
+
+  --ink: #F4F4F6;
+  --ink-2: #9A9AA3;
+  --ink-3: #686872;
+
+  --crimson: #FF244E;
+  --crimson-strong: #FF5274;
+  --crimson-soft: rgba(255, 36, 78, 0.15);
+  --crimson-border: rgba(255, 82, 116, 0.28);
   --crimson-ink: #FFFFFF;
 
   --green: #10B981;
-  --green-soft: rgba(16, 185, 129, 0.16);
+  --green-soft: rgba(16, 185, 129, 0.15);
   --amber: #F59E0B;
   --amber-soft: rgba(245, 158, 11, 0.16);
-  --blue: #60A5FA;
-  --blue-soft: rgba(96, 165, 250, 0.16);
-  --violet: #A78BFA;
-  --violet-soft: rgba(167, 139, 250, 0.16);
+  --blue: #38BDF8;
+  --blue-soft: rgba(56, 189, 248, 0.15);
+  --violet: #C084FC;
+  --violet-soft: rgba(192, 132, 252, 0.16);
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-sm: 0 6px 20px rgba(0, 0, 0, 0.45);
-  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.6);
-  --shadow-crimson: 0 14px 32px rgba(230, 29, 63, 0.26);
-  --hero-card: linear-gradient(135deg, #C8102E 0%, #8E0B21 55%, #5C0615 100%);
-  --ai-grad: linear-gradient(135deg, #3B82F6 0%, #8B5CF6 55%, #E61D3F 100%);
+  --shadow-xs: 0 2px 8px rgba(0, 0, 0, 0.65), var(--card-rim);
+  --shadow-sm: 0 10px 26px rgba(0, 0, 0, 0.78), var(--card-rim);
+  --shadow-md: 0 20px 48px rgba(0, 0, 0, 0.88), var(--card-rim);
+  --shadow-crimson: 0 14px 36px rgba(255, 36, 78, 0.26);
+
+  --hero-card: linear-gradient(135deg, #E11942 0%, #960924 54%, #3D0310 100%);
+  --ai-grad: linear-gradient(135deg, #3B82F6 0%, #9333EA 50%, #FF244E 100%);
+  --ring-track: rgba(255, 255, 255, 0.10);
 }

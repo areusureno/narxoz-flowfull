@@ -1,15 +1,23 @@
-// Экран 5: «Фокус, GPA и Пропуски» — Pomodoro + Web Audio + Стрики + Семестровый GPA + Retake Alert
+// Экран 5: «GPA и Фокус 3.0» — 100% ведомость DU+Canvas, Калькулятор экзамена, Pomodoro 2.0 + Google Flow Music
 import { SUBJECTS } from '../../data/schedule.js';
 import {
   db, addFocusMinutes, getFocusStreak, todayKey,
   updateSubjectGrade, computeSemesterGPA,
+  getAllTasks, isTaskDone, toggleTaskDone, getSubject,
 } from '../db.js';
+import { getCourses } from '../courses.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
-import { esc, showToast, celebrateConfetti } from '../ui.js';
+import { esc, showToast, celebrateConfetti, isBurningTask } from '../ui.js';
 import { haptic } from '../telegram.js';
 
-let activeSection = 'gpa'; // 'focus' | 'gpa' | 'absences'
+let activeSection = 'gpa'; // 'gpa' | 'focus'
+
+const FLOW_TRACK_FILES = {
+  brown: './audio/obsidian-synth.mp3',
+  rain: './audio/almaty-rain.mp3',
+  lofi: './audio/library-piano.mp3',
+};
 
 const focusState = {
   presetMin: 25,
@@ -17,13 +25,18 @@ const focusState = {
   remainingSec: 25 * 60,
   endAt: null,
   running: false,
-  noise: 'off', // 'off' | 'brown' | 'rain' | 'lofi'
+  noise: 'off', // 'off' | 'brown' | 'rain' | 'lofi' | 'custom'
+  customTrackName: '',
+  customTrackUrl: '',
+  volume: 0.45,
   subjectId: SUBJECTS[0].id,
+  taskId: '',
 };
 
 let tickId = null;
 let audioCtx = null;
 let activeNodes = [];
+let flowAudioEl = null;
 
 function getRem() {
   if (!focusState.running || !focusState.endAt) return focusState.remainingSec;
@@ -41,12 +54,47 @@ function stopAudio() {
     try { n.stop?.(); n.disconnect?.(); } catch {}
   }
   activeNodes = [];
+  if (flowAudioEl) {
+    try { flowAudioEl.pause(); flowAudioEl.currentTime = 0; } catch {}
+  }
+}
+
+function playAudioUrl(url, onFail) {
+  if (!flowAudioEl) {
+    flowAudioEl = new Audio();
+    flowAudioEl.loop = true;
+  }
+  flowAudioEl.volume = focusState.volume;
+  flowAudioEl.src = url;
+  flowAudioEl.play().catch(() => {
+    if (onFail) onFail();
+  });
 }
 
 function startAmbient(kind) {
   stopAudio();
   focusState.noise = kind;
   if (kind === 'off') return;
+
+  // 1) Свой загруженный трек из Google Flow Music
+  if (kind === 'custom' && focusState.customTrackUrl) {
+    playAudioUrl(focusState.customTrackUrl, () => {
+      showToast('Не удалось воспроизвести аудиофайл', 'error');
+    });
+    return;
+  }
+
+  // 2) Если в папке ./audio/ лежит трек Google Flow Music — играем его, иначе плавный офлайн-фоллбэк Web Audio
+  if (FLOW_TRACK_FILES[kind]) {
+    playAudioUrl(FLOW_TRACK_FILES[kind], () => startWebAudioSynth(kind));
+    return;
+  }
+
+  startWebAudioSynth(kind);
+}
+
+function startWebAudioSynth(kind) {
+  if (focusState.noise !== kind) return;
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!audioCtx) audioCtx = new Ctx();
@@ -56,7 +104,7 @@ function startAmbient(kind) {
       // Мягкий офлайн тёплый аккорд-дрон (Fmaj7 в низком тёплом фильтре)
       const freqs = [174.61, 220.0, 261.63, 329.63];
       const master = audioCtx.createGain();
-      master.gain.value = 0.035;
+      master.gain.value = 0.04 * focusState.volume;
       const lp = audioCtx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.value = 520;
@@ -96,7 +144,7 @@ function startAmbient(kind) {
     filter.type = 'lowpass';
     filter.frequency.value = kind === 'brown' ? 360 : 1150;
     const gain = audioCtx.createGain();
-    gain.gain.value = 0.13;
+    gain.gain.value = 0.16 * focusState.volume;
     src.connect(filter);
     filter.connect(gain);
     gain.connect(audioCtx.destination);
@@ -170,9 +218,8 @@ export function renderFocusHub(container) {
         </div>
       </div>
 
-      <div class="seg" role="tablist">
+      <div class="seg two" role="tablist">
         <button type="button" class="${activeSection === 'gpa' ? 'active' : ''}" data-fsec="gpa">GPA и РК</button>
-        <button type="button" class="${activeSection === 'absences' ? 'active' : ''}" data-fsec="absences">Пропуски ${gpaData.retakeRiskCount ? `(${gpaData.retakeRiskCount})` : ''}</button>
         <button type="button" class="${activeSection === 'focus' ? 'active' : ''}" data-fsec="focus">Фокус-таймер</button>
       </div>
 
@@ -190,7 +237,6 @@ export function renderFocusHub(container) {
 
   const body = container.querySelector('#focus-sec-body');
   if (activeSection === 'focus') renderFocusSection(body, container);
-  else if (activeSection === 'absences') renderAbsencesSection(body, container);
   else renderGPASection(body, container);
 }
 
@@ -220,20 +266,22 @@ function renderGPASection(host, rootContainer) {
           <article class="card stack-sm" style="padding:14px 16px">
             <div class="between" style="flex-wrap:wrap">
               <div>
-                <strong>${esc(subject.name)}</strong>
+                <a href="#learn/${subject.id}" style="font-weight:800">${esc(subject.name)}</a>
                 <div class="xs muted">Рейтинг допуска: <strong>${admission.toFixed(1)}%</strong> · Итог: <strong>${total.toFixed(1)}%</strong></div>
               </div>
               <div class="row" style="gap:6px">
+                ${g.rk1Source === 'du' ? '<span class="badge badge-green">DU ✓</span>' : ''}
+                ${g.rk2Source === 'canvas' ? '<span class="badge badge-blue">Canvas ✓</span>' : ''}
                 ${failedAdmission ? '<span class="badge badge-crimson">Недопуск (&lt;50%)</span>' : ''}
                 ${failedExam ? '<span class="badge badge-crimson">Экзамен &lt;50%</span>' : ''}
                 <span class="badge badge-${grade.color}">${grade.letter} · ${grade.gpa.toFixed(2)}</span>
               </div>
             </div>
-            <div class="row" style="gap:8px;flex-wrap:nowrap">
-              <div class="field"><label class="xs">РК1</label><input class="input" type="number" min="0" max="100" value="${g.rk1}" data-g-sub="${subject.id}" data-g-field="rk1"></div>
-              <div class="field"><label class="xs">РК2</label><input class="input" type="number" min="0" max="100" value="${g.rk2}" data-g-sub="${subject.id}" data-g-field="rk2"></div>
+            <div class="grade-inputs-row">
+              <div class="field"><label class="xs">ВСК-1 (DU)</label><input class="input" type="number" min="0" max="100" value="${g.rk1}" data-g-sub="${subject.id}" data-g-field="rk1"></div>
+              <div class="field"><label class="xs">ВСК-2 (Canvas)</label><input class="input" type="number" min="0" max="100" value="${g.rk2}" data-g-sub="${subject.id}" data-g-field="rk2"></div>
               <div class="field"><label class="xs">Экзамен</label><input class="input" type="number" min="0" max="100" value="${g.exam}" data-g-sub="${subject.id}" data-g-field="exam"></div>
-              <div class="field" style="max-width:74px"><label class="xs">Кред.</label><input class="input" type="number" min="1" max="12" value="${g.credits}" data-g-sub="${subject.id}" data-g-field="credits"></div>
+              <div class="field"><label class="xs">Кред.</label><input class="input" type="number" min="1" max="12" value="${g.credits}" data-g-sub="${subject.id}" data-g-field="credits"></div>
             </div>
           </article>
         `).join('')}
@@ -292,70 +340,16 @@ function renderGPASection(host, rootContainer) {
   calcQuick();
 }
 
-function renderAbsencesSection(host, rootContainer) {
-  const data = computeSemesterGPA();
-  host.innerHTML = `
-    <div class="stack">
-      <div class="card-subtle row" style="gap:10px">
-        <span style="color:var(--amber)">${icon('alert', 19)}</span>
-        <p class="xs muted"><strong>Retake Alert (правило 20%):</strong> отмечай пропущенные пары по каждому предмету, чтобы точно знать, сколько пропусков ещё безопасно.</p>
-      </div>
-
-      <div class="stack-sm">
-        ${data.rows.map(({ subject, g }) => {
-          const maxA = Math.max(1, Number(g.maxAbsences) || 6);
-          const abs = Math.max(0, Number(g.absences) || 0);
-          const pct = Math.min(100, Math.round((abs / maxA) * 100));
-          const left = Math.max(0, maxA - abs);
-          const color = abs >= maxA ? 'var(--crimson)' : abs >= maxA - 1 ? 'var(--amber)' : 'var(--green)';
-          return `
-            <article class="card stack-sm" style="padding:14px 16px">
-              <div class="between">
-                <div>
-                  <strong>${esc(subject.name)}</strong>
-                  <div class="xs muted">
-                    ${abs >= maxA
-                      ? '<strong style="color:var(--crimson-strong)">Лимит превышен — риск Retake!</strong>'
-                      : `Осталось безопасных пропусков: <strong>${left}</strong> из ${maxA}`}
-                  </div>
-                </div>
-                <div class="row" style="gap:6px;flex-wrap:nowrap">
-                  <button type="button" class="btn btn-icon btn-secondary" data-abs-dec="${subject.id}">−</button>
-                  <span class="mono" style="min-width:44px;text-align:center;font-weight:800">${abs}/${maxA}</span>
-                  <button type="button" class="btn btn-icon btn-soft" data-abs-inc="${subject.id}">+</button>
-                </div>
-              </div>
-              <div class="abs-bar"><i style="width:${pct}%;background:${color}"></i></div>
-            </article>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `;
-
-  host.querySelectorAll('[data-abs-inc]').forEach((b) =>
-    b.addEventListener('click', () => {
-      haptic('medium');
-      const id = b.dataset.absInc;
-      const cur = db.personal.grades[id]?.absences || 0;
-      updateSubjectGrade(id, { absences: cur + 1 });
-      renderFocusHub(rootContainer);
-    })
-  );
-  host.querySelectorAll('[data-abs-dec]').forEach((b) =>
-    b.addEventListener('click', () => {
-      haptic('light');
-      const id = b.dataset.absDec;
-      const cur = db.personal.grades[id]?.absences || 0;
-      updateSubjectGrade(id, { absences: Math.max(0, cur - 1) });
-      renderFocusHub(rootContainer);
-    })
-  );
-}
-
 function renderFocusSection(host, rootContainer) {
   const rem = getRem();
   const pct = (rem / focusState.totalSec) * 100;
+  const courses = getCourses();
+  const openTasks = getAllTasks()
+    .filter((tk) => !isTaskDone(tk.id))
+    .sort((a, b) => (isBurningTask(a) ? 0 : 1) - (isBurningTask(b) ? 0 : 1) || (a.due || '9999').localeCompare(b.due || '9999'));
+  const linkedTask = openTasks.find((tk) => tk.id === focusState.taskId) || null;
+  if (focusState.taskId && !linkedTask) focusState.taskId = '';
+
   const last7 = Array.from({ length: 7 }, (_, i) => {
     const k = todayKey(-(6 - i));
     const d = new Date(Date.now() - (6 - i) * 86400000);
@@ -374,9 +368,27 @@ function renderFocusSection(host, rootContainer) {
           `).join('')}
         </div>
 
-        <select class="select" id="focus-sub-sel" style="max-width:260px;margin:0 auto 6px" aria-label="Предмет фокуса">
-          ${SUBJECTS.map((s) => `<option value="${s.id}" ${s.id === focusState.subjectId ? 'selected' : ''}>Учу: ${esc(s.short)}</option>`).join('')}
-        </select>
+        <div class="stack-sm" style="max-width:320px;margin:0 auto 8px">
+          <select class="select" id="focus-sub-sel" aria-label="Предмет фокуса">
+            ${courses.map((s) => `<option value="${s.id}" ${s.id === focusState.subjectId ? 'selected' : ''}>Учу: ${esc(s.short)}</option>`).join('')}
+          </select>
+          <select class="select" id="focus-task-sel" aria-label="Привязать ДЗ из Canvas">
+            <option value="">Без привязки к ДЗ</option>
+            ${openTasks.slice(0, 15).map((tk) => {
+              const s = getSubject(tk.subjectId);
+              return `<option value="${tk.id}" ${tk.id === focusState.taskId ? 'selected' : ''}>${isBurningTask(tk) ? '🔥 ' : ''}${esc(s.short)}: ${esc(tk.title.slice(0, 36))}</option>`;
+            }).join('')}
+          </select>
+        </div>
+
+        ${linkedTask ? `
+          <div class="card-subtle between" style="max-width:340px;margin:0 auto 8px;padding:9px 12px;text-align:left">
+            <div style="min-width:0">
+              <div class="xs muted">В фокусе сейчас:</div>
+              <strong class="small">${esc(linkedTask.title)}</strong>
+            </div>
+            <button type="button" class="btn btn-sm btn-soft" id="focus-done-task">${icon('check', 14)} Сдано</button>
+          </div>` : ''}
 
         <div class="focus-ring" id="focus-ring" style="--pct:${pct}">
           <div class="focus-digits" id="focus-digits">${fmt(rem)}</div>
@@ -389,12 +401,26 @@ function renderFocusSection(host, rootContainer) {
           <button type="button" class="btn btn-ghost" id="focus-reset">${icon('rotate', 16)} Сброс</button>
         </div>
 
-        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
-          <p class="xs muted" style="margin-bottom:8px">Офлайн-звук для концентрации (Web Audio):</p>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)" class="stack-sm">
+          <div class="between">
+            <span class="xs muted" style="font-weight:750">${icon('volume2', 14)} Flow Music & Фокус-звук</span>
+            <label class="btn btn-sm btn-ghost" style="cursor:pointer;min-height:30px;padding:0 10px;font-size:.76rem">
+              + Свой трек (MP3)
+              <input type="file" id="flow-custom-audio" accept="audio/*" hidden>
+            </label>
+          </div>
           <div class="row" style="justify-content:center;gap:6px">
-            ${[['off', 'Тишина'], ['brown', 'Глубокий'], ['rain', 'Дождь'], ['lofi', 'Warm Lo-Fi']].map(([k, l]) => `
+            ${[['off', 'Тишина'], ['brown', 'Obsidian'], ['rain', 'Дождь'], ['lofi', 'Warm Lo-Fi']].map(([k, l]) => `
               <button type="button" class="btn btn-sm ${focusState.noise === k ? 'btn-soft' : 'btn-secondary'}" data-noise="${k}">${l}</button>
             `).join('')}
+            ${focusState.customTrackUrl ? `
+              <button type="button" class="btn btn-sm ${focusState.noise === 'custom' ? 'btn-ai' : 'btn-secondary'}" data-noise="custom">
+                ${icon('sparkles', 13)} ${esc(focusState.customTrackName.slice(0, 14))}
+              </button>` : ''}
+          </div>
+          <div class="row" style="justify-content:center;gap:8px;max-width:240px;margin:2px auto 0">
+            <span class="xs dim">Громкость</span>
+            <input type="range" id="flow-vol" min="0.05" max="1" step="0.05" value="${focusState.volume}" style="flex:1;accent-color:var(--crimson)">
           </div>
         </div>
       </section>
@@ -414,7 +440,7 @@ function renderFocusSection(host, rootContainer) {
         </div>
         <div class="stack-sm" style="padding-top:8px;border-top:1px solid var(--line)">
           <p class="xs muted" style="font-weight:750">Минуты по предметам:</p>
-          ${SUBJECTS.map((s) => {
+          ${courses.map((s) => {
             const m = db.personal.focusBySub?.[s.id] || 0;
             return `<div class="user-row"><span class="small">${esc(s.short)}</span><strong class="mono small">${m} мин</strong></div>`;
           }).join('')}
@@ -424,6 +450,36 @@ function renderFocusSection(host, rootContainer) {
   `;
 
   host.querySelector('#focus-sub-sel')?.addEventListener('change', (e) => { focusState.subjectId = e.target.value; });
+  host.querySelector('#focus-task-sel')?.addEventListener('change', (e) => {
+    focusState.taskId = e.target.value;
+    const picked = openTasks.find((tk) => tk.id === focusState.taskId);
+    if (picked) focusState.subjectId = picked.subjectId;
+    renderFocusHub(rootContainer);
+  });
+  host.querySelector('#focus-done-task')?.addEventListener('click', () => {
+    if (!linkedTask) return;
+    toggleTaskDone(linkedTask.id);
+    focusState.taskId = '';
+    celebrateConfetti();
+    showToast(`Отлично! Задача «${linkedTask.title}» закрыта`, 'success');
+    renderFocusHub(rootContainer);
+  });
+  host.querySelector('#flow-custom-audio')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (focusState.customTrackUrl) {
+      try { URL.revokeObjectURL(focusState.customTrackUrl); } catch {}
+    }
+    focusState.customTrackUrl = URL.createObjectURL(file);
+    focusState.customTrackName = file.name.replace(/\.[^.]+$/, '');
+    startAmbient('custom');
+    showToast(`Играет трек: ${focusState.customTrackName}`, 'success');
+    renderFocusHub(rootContainer);
+  });
+  host.querySelector('#flow-vol')?.addEventListener('input', (e) => {
+    focusState.volume = Number(e.target.value);
+    if (flowAudioEl) flowAudioEl.volume = focusState.volume;
+  });
   host.querySelectorAll('[data-preset]').forEach((b) =>
     b.addEventListener('click', () => {
       const m = Number(b.dataset.preset);
