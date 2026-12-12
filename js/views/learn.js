@@ -9,10 +9,11 @@ import {
   savePersonalAITopic, deletePersonalAITopic,
   updateSubjectGrade, toggleTaskDone, isTaskDone, rateFlashCard, getFlashState,
   renameCourse, deleteCourse, restoreHiddenCourses, getExamReports,
+  importManyTasks, commitPersonalState,
 } from '../db.js';
 import { getCourses, getCourseById, getCourseMetrics, calculateCourseScore } from '../courses.js';
 import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet } from '../connectors/canvas.js';
-import { generateStudyTopicAI, generateCramSheetAI, explainHomeworkAI } from '../ai.js';
+import { generateStudyTopicAI, generateCramSheetAI, scanSyllabusAI } from '../ai.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 import {
@@ -57,6 +58,94 @@ function openRenameCourseSheet(course, onDone) {
       close();
       showToast('Сброшено к исходному названию');
       if (onDone) onDone();
+    });
+  });
+}
+
+function openSyllabusScannerSheet(course, onApplied) {
+  openSheet(`📄 Сканер Силлабуса · ${course.short}`, `
+    <div class="stack" id="syl-box">
+      ${renderHintBox('Загрузи PDF силлабуса (или скрин/текст) — Gemini за 5 секунд вытащит точную формулу оценивания, все 15 недель тем, даты РК и почту преподавателя.', { iconName: 'fileText', compact: true })}
+      <form class="stack" id="syl-form">
+        <div class="field">
+          <label>PDF или фото силлабуса</label>
+          <input class="input" type="file" name="file" accept=".pdf,application/pdf,image/*">
+        </div>
+        <div class="field">
+          <label>Или вставь текст из силлабуса (опционально)</label>
+          <textarea class="input" name="text" rows="3" placeholder="Вставь таблицу оценивания или темы по неделям…"></textarea>
+        </div>
+        <button type="submit" class="btn btn-ai btn-full" id="syl-go">${icon('sparkles', 15)} Распознать силлабус</button>
+      </form>
+    </div>
+  `, (box, close) => {
+    const out = box.querySelector('#syl-box');
+    box.querySelector('#syl-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.currentTarget);
+      const f = fd.get('file');
+      const file = f && f.size > 0 ? f : null;
+      const text = String(fd.get('text') || '').trim();
+      if (!file && !text) { showToast('Выбери PDF/фото или вставь текст', 'error'); return; }
+      const btn = box.querySelector('#syl-go');
+      btn.disabled = true;
+      btn.textContent = '✨ Gemini читает силлабус…';
+      try {
+        const res = await scanSyllabusAI({ file, text, subjectName: course.name });
+        const schemeName = res.gradingScheme === '1rk' ? '1 рубежка (60/40)' : res.gradingScheme === 'summative' ? 'Суммативная (100%)' : `2 рубежки (${res.weights.rk1}/${res.weights.rk2}/${res.weights.exam})`;
+        out.innerHTML = `
+          <div class="card card-flat stack-xs" style="padding:12px;background:var(--surface-2)">
+            <strong>${esc(res.courseTitle || course.name)}</strong>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <span class="badge badge-green">${esc(schemeName)}</span>
+              <span class="badge badge-soft">Недель: ${res.weeks.length}</span>
+              <span class="badge badge-soft">Дат/РК: ${res.deadlines.length}</span>
+            </div>
+            ${res.teacherEmail || res.officeHours ? `<div class="xs muted">${esc([res.teacherEmail, res.officeHours].filter(Boolean).join(' · '))}</div>` : ''}
+          </div>
+          ${res.weeks.length ? `
+            <details class="card card-flat" style="padding:10px 12px;background:var(--surface-2)" open>
+              <summary class="sm" style="font-weight:800;cursor:pointer">Темы курса (${res.weeks.length} нед.)</summary>
+              <ol class="exam-q-list xs" style="margin-top:8px">
+                ${res.weeks.map((w) => `<li><strong>Нед. ${esc(w.week || '')}:</strong> ${esc(w.topic)}${w.focus ? ` — <span class="muted">${esc(w.focus)}</span>` : ''}</li>`).join('')}
+              </ol>
+            </details>` : ''}
+          ${res.deadlines.length ? `
+            <div class="stack-xs">
+              <strong class="sm">Найденные РК и дедлайны:</strong>
+              ${res.deadlines.map((d) => `<div class="rk-mini-row"><span class="xs"><strong>${esc(d.title)}</strong></span><span class="badge badge-soft mono">${esc(d.date || 'дата не указана')}</span></div>`).join('')}
+            </div>` : ''}
+          <button type="button" class="btn btn-primary btn-full" id="syl-apply">${icon('check', 15)} Применить схему, темы и даты к курсу</button>
+        `;
+        out.querySelector('#syl-apply')?.addEventListener('click', () => {
+          updateSubjectGrade(course.id, { gradingScheme: res.gradingScheme, weights: res.weights });
+          if (!db.personal.courseSyllabi) db.personal.courseSyllabi = {};
+          db.personal.courseSyllabi[course.id] = {
+            weeks: res.weeks,
+            officeHours: res.officeHours,
+            teacherEmail: res.teacherEmail,
+            scannedAt: Date.now(),
+          };
+          const toImport = res.deadlines.filter((d) => d.title).map((d) => ({
+            subjectId: course.id,
+            title: d.title,
+            due: /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || '')) ? d.date : '',
+            note: 'Из силлабуса курса',
+            priority: d.kind === 'exam' || d.kind === 'rk1' || d.kind === 'rk2' ? 'high' : 'med',
+          }));
+          if (toImport.length) importManyTasks(toImport);
+          commitPersonalState();
+          updateTopGradesBadge();
+          celebrateConfetti();
+          close();
+          showToast('Силлабус применён к курсу!', 'success');
+          if (onApplied) onApplied();
+        });
+      } catch (err) {
+        showToast(err.message || 'Ошибка анализа силлабуса', 'error');
+        btn.disabled = false;
+        btn.textContent = 'Распознать силлабус';
+      }
     });
   });
 }
@@ -304,6 +393,7 @@ function renderCourseDetail(root, courseId, tabArg) {
             ${course.syncedTeacher ? `<p class="xs muted" style="margin-top:4px">${esc(course.syncedTeacher)}</p>` : ''}
             <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
               <button type="button" class="btn btn-xs btn-ai" id="cd-cram">${icon('zap', 13)} ${esc(t('learn.cramBtn'))}</button>
+              <button type="button" class="btn btn-xs btn-soft" id="cd-syllabus">${icon('fileText', 13)} Силлабус (PDF)</button>
               <a class="btn btn-xs btn-soft" href="#reg/chats/${encodeURIComponent(course.code || course.id)}">${icon('messageSquare', 13)} ${esc(t('learn.tabChat'))}: ${esc(course.code || course.short)}</a>
             </div>
           </div>
@@ -333,6 +423,17 @@ function renderCourseDetail(root, courseId, tabArg) {
             <button type="button" class="btn btn-xs btn-ai" id="cn-new-ai">${icon('sparkles', 13)} + AI-конспект</button>
           </div>
           ${renderHintBox(t('learn.notesFromFilesHint'), { iconName: 'sparkles', compact: true })}
+
+          ${db.personal.courseSyllabi?.[course.id]?.weeks?.length ? `
+            <details class="card stack-xs" style="padding:13px 15px">
+              <summary class="row-between" style="cursor:pointer;list-style:none">
+                <strong class="sm">📄 Дорожная карта из силлабуса (${db.personal.courseSyllabi[course.id].weeks.length} нед.)</strong>
+                <span class="xs muted">${esc(db.personal.courseSyllabi[course.id].teacherEmail || 'Развернуть')}</span>
+              </summary>
+              <ol class="exam-q-list xs" style="margin-top:8px">
+                ${db.personal.courseSyllabi[course.id].weeks.map((w) => `<li><strong>Нед. ${esc(w.week || '')}:</strong> ${esc(w.topic)}${w.focus ? ` — <span class="muted">${esc(w.focus)}</span>` : ''}</li>`).join('')}
+              </ol>
+            </details>` : ''}
 
           ${topics.length ? `
             <div class="stack-xs">
@@ -540,6 +641,7 @@ function renderCourseDetail(root, courseId, tabArg) {
       location.hash = '#learn';
     });
     root.querySelector('#cd-cram')?.addEventListener('click', () => openCramSheet(course, materials));
+    root.querySelector('#cd-syllabus')?.addEventListener('click', () => openSyllabusScannerSheet(course, () => renderCourseDetail(root, course.id, activeTab)));
     root.querySelector('#cn-new-ai')?.addEventListener('click', () => openCreateNoteSheet(course, '', (tid) => {
       location.hash = `#learn/${encodeURIComponent(course.id)}/${encodeURIComponent(tid)}`;
     }));

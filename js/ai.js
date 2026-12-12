@@ -126,9 +126,13 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
               ? agentChatPrompt(lang)
               : mode === 'cram_exam'
                 ? cramExamPrompt(subjectName, lang)
-                : mode === 'exam_summary'
-                  ? examSummaryPrompt(subjectName, lang)
-                  : studyPrompt(subjectName, lang);
+                : mode === 'syllabus_scan'
+                  ? syllabusScanPrompt(subjectName, lang)
+                  : mode === 'academic_polish'
+                    ? academicPolishPrompt(lang)
+                    : mode === 'exam_summary'
+                      ? examSummaryPrompt(subjectName, lang)
+                      : studyPrompt(subjectName, lang);
     const parts = [{ text: prompt }];
     if (text?.trim()) parts.push({ text: `\n\n--- МАТЕРИАЛ ---\n${text.trim().slice(0, 24000)}` });
     if (imageBase64) {
@@ -309,6 +313,45 @@ export async function generateCramSheetAI({ subjectName, materials = [], reports
   };
 }
 
+// Narxoz Flow 4.1 (#1): Умный сканер Силлабуса (PDF / фото / текст -> схема оценивания, темы 15 недель, даты РК/экзаменов)
+export async function scanSyllabusAI({ file = null, text = '', subjectName = '' }) {
+  const data = await callGemini({ mode: 'syllabus_scan', text, imageFile: file, subjectName });
+  if (!data || (!Array.isArray(data.weeks) && !Array.isArray(data.deadlines) && !data.gradingScheme)) {
+    throw new Error('Не удалось распознать структуру силлабуса — попробуй другой PDF, скрин или вставь текст');
+  }
+  return {
+    courseTitle: String(data.courseTitle || subjectName || '').trim(),
+    gradingScheme: ['2rk', '1rk', 'summative'].includes(data.gradingScheme) ? data.gradingScheme : '2rk',
+    weights: {
+      rk1: Number(data.weights?.rk1) || 30,
+      rk2: Number(data.weights?.rk2) || 30,
+      exam: Number(data.weights?.exam) || 40,
+    },
+    officeHours: String(data.officeHours || '').trim(),
+    teacherEmail: String(data.teacherEmail || '').trim(),
+    weeks: Array.isArray(data.weeks) ? data.weeks.slice(0, 16) : [],
+    deadlines: Array.isArray(data.deadlines) ? data.deadlines.slice(0, 20) : [],
+  };
+}
+
+// Narxoz Flow 4.1 (#3): Тихая проверка эссе / СРС (Academic Polish + APA 7th / ГОСТ)
+export async function polishAcademicTextAI({ text, style = 'APA 7th' }) {
+  const data = await callGemini({
+    mode: 'academic_polish',
+    text: `Стиль оформления: ${style}\n\nТекст студента:\n${String(text || '').slice(0, 18000)}`,
+    subjectName: style,
+  });
+  if (!data?.polished && !Array.isArray(data?.issues)) {
+    throw new Error('Не удалось проверить текст — попробуй ещё раз');
+  }
+  return {
+    score: Number(data.score) || 8,
+    issues: Array.isArray(data.issues) ? data.issues.map(String) : [],
+    polished: String(data.polished || '').trim(),
+    citations: Array.isArray(data.citations) ? data.citations.map(String) : [],
+  };
+}
+
 function studyPrompt(subjectName, lang) {
   const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
   return `Ты — лучший университетский тьютор Narxoz University.
@@ -413,4 +456,34 @@ function cramExamPrompt(subjectName, lang) {
   "traps": ["Частая ловушка 1", "Частая ловушка 2"]
 }
 Сделай 5 пунктов cheatSheet, 6 practice и 3 traps.`;
+}
+
+function syllabusScanPrompt(subjectName, lang) {
+  const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Проанализируй силлабус (PDF, фото или текст) курса "${subjectName || 'Дисциплина'}" Narxoz University и верни СТРОГО валидный JSON на ${l} языке:
+{
+  "courseTitle": "Полное название курса",
+  "gradingScheme": "2rk или 1rk или summative",
+  "weights": { "rk1": 30, "rk2": 30, "exam": 40 },
+  "officeHours": "Часы консультаций или пусто",
+  "teacherEmail": "Почта препода или пусто",
+  "weeks": [
+    { "week": 1, "topic": "Тема недели", "focus": "Ключевое понятие" }
+  ],
+  "deadlines": [
+    { "title": "РК-1 / Квиз / СРС / Final", "date": "YYYY-MM-DD или пусто", "kind": "rk1|rk2|exam|hw" }
+  ]
+}`;
+}
+
+function academicPolishPrompt(lang) {
+  const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — строгий академический редактор Narxoz University (знаешь APA 7th, ГОСТ и анти-клише стиль).
+Проверь черновик студента и верни СТРОГО валидный JSON на ${l} языке (но поле polished на языке оригинала текста):
+{
+  "score": 8,
+  "issues": ["Слабое место или клише 1", "Слабое место 2"],
+  "polished": "Улучшенная, естественная и убедительная академическая версия текста без искусственной воды",
+  "citations": ["Пример правильно оформленной ссылки по APA 7th / ГОСТ на основе упомянутых источников"]
+}`;
 }

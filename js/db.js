@@ -112,6 +112,7 @@ function createDefaultPersonal() {
     regPlans: { A: [], B: [], C: [] },
     hiddenRegSubjects: [],
     courseMaterials: {}, // courseId -> [{ id, module, title, kind, url, downloadUrl, size }]
+    courseSyllabi: {}, // courseId -> { courseTitle, gradingScheme, weights, officeHours, teacherEmail, weeks, deadlines, savedAt }
     gradeBreakdown: {}, // courseId -> [{ id, title, groupName, groupWeight, bucket, score, maxScore, due, state, comment, htmlUrl }]
     courseAttendance: {},
     exams: [],
@@ -290,6 +291,7 @@ function mergePersonal(base, incoming) {
     regPlans: { A: [], B: [], C: [], ...(incoming.regPlans || {}) },
     hiddenRegSubjects: Array.isArray(incoming.hiddenRegSubjects) ? incoming.hiddenRegSubjects : [],
     courseMaterials: { ...(incoming.courseMaterials || {}) },
+    courseSyllabi: { ...(incoming.courseSyllabi || {}) },
     gradeBreakdown: { ...(incoming.gradeBreakdown || {}) },
     courseAttendance: { ...(incoming.courseAttendance || {}) },
     exams: Array.isArray(incoming.exams) ? incoming.exams : [],

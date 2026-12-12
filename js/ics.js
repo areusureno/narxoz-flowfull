@@ -155,6 +155,110 @@ export function generateScheduleICS(schedule, getSubject, getTeacherById) {
   return lines.join('\r\n');
 }
 
+// Narxoz Flow 4.1 (#15): Единый .ics для экрана блокировки iPhone / Mac (Пары DU + Горящие ДЗ Canvas + Экзамены!)
+export function generateLockScreenICS({ schedule = [], tasks = [], exams = [], getCourseById }) {
+  const byDay = { 1: 'MO', 2: 'TU', 3: 'WE', 4: 'TH', 5: 'FR', 6: 'SA' };
+  const now = new Date();
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+
+  const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+  const fmtLocal = (d, hhmm) => {
+    const [h = '09', m = '00'] = String(hhmm || '09:00').split(':');
+    return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}T${h.padStart(2, '0')}${m.padStart(2, '0')}00`;
+  };
+  const addMin = (hhmm, mins) => {
+    const [h = 23, m = 0] = String(hhmm || '23:00').split(':').map(Number);
+    const tot = Math.max(0, Math.min(23 * 60 + 59, h * 60 + m + mins));
+    return `${String(Math.floor(tot / 60)).padStart(2, '0')}:${String(tot % 60).padStart(2, '0')}`;
+  };
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Narxoz Flow//Student OS 4.1//RU',
+    'CALSCALE:GREGORIAN',
+    'X-WR-CALNAME:Narxoz Flow (Пары и ДЗ)',
+    'X-WR-TIMEZONE:Asia/Almaty',
+  ];
+
+  // 1) Еженедельные пары (15 недель + уведомление за 15 мин)
+  for (const l of schedule) {
+    if (!l || l.canceled) continue;
+    const c = getCourseById ? getCourseById(l.subjectId) : { name: l.subjectId, short: l.subjectId };
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + (Number(l.day || 1) - 1));
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:nf-les-${escIcs(l.id)}@narxoz-flow`,
+      `SUMMARY:${escIcs(c?.short || c?.name || 'Пара')}${l.room ? ` · Ауд. ${escIcs(l.room)}` : ''}`,
+      `LOCATION:Narxoz University${l.room ? `, ауд. ${escIcs(l.room)}` : ''}`,
+      `DESCRIPTION:${escIcs(c?.name || '')} (${escIcs(l.type || 'Пара')})`,
+      `DTSTART;TZID=Asia/Almaty:${fmtLocal(d, l.start)}`,
+      `DTEND;TZID=Asia/Almaty:${fmtLocal(d, l.end)}`,
+      `RRULE:FREQ=WEEKLY;BYDAY=${byDay[l.day] || 'MO'};COUNT=15`,
+      'BEGIN:VALARM',
+      'TRIGGER:-PT15M',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:Через 15 мин: ${escIcs(c?.short || 'Пара')}${l.room ? ` (ауд. ${escIcs(l.room)})` : ''}`,
+      'END:VALARM',
+      'END:VEVENT'
+    );
+  }
+
+  // 2) Открытые ДЗ с датой сдачи (алерт за 3 часа и за 1 час)
+  const todayIso = now.toISOString().slice(0, 10);
+  for (const tk of tasks) {
+    if (!tk || !tk.due || tk.due < todayIso) continue;
+    const c = getCourseById ? getCourseById(tk.subjectId) : null;
+    const dt = new Date(`${tk.due}T00:00:00`);
+    if (Number.isNaN(dt.getTime())) continue;
+    const endT = tk.dueTime || '23:59';
+    const startT = addMin(endT, -45);
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:nf-hw-${escIcs(tk.id)}@narxoz-flow`,
+      `SUMMARY:🔥 ДЗ: ${escIcs(tk.title)}${c?.short ? ` (${escIcs(c.short)})` : ''}`,
+      `DESCRIPTION:${escIcs(tk.note || 'Задание Canvas LMS')}${tk.htmlUrl ? `\\n${escIcs(tk.htmlUrl)}` : ''}`,
+      `DTSTART;TZID=Asia/Almaty:${fmtLocal(dt, startT)}`,
+      `DTEND;TZID=Asia/Almaty:${fmtLocal(dt, endT)}`,
+      'BEGIN:VALARM',
+      'TRIGGER:-PT3H',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:Через 3 часа дедлайн: ${escIcs(tk.title)}`,
+      'END:VALARM',
+      'END:VEVENT'
+    );
+  }
+
+  // 3) Ближайшие экзамены (алерт за 1 день)
+  for (const ex of exams) {
+    if (!ex || !ex.date || ex.date < todayIso) continue;
+    const c = getCourseById ? getCourseById(ex.subjectId) : null;
+    const dt = new Date(`${ex.date}T00:00:00`);
+    if (Number.isNaN(dt.getTime())) continue;
+    const startT = ex.time || '10:00';
+    const endT = addMin(startT, 90);
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:nf-ex-${escIcs(ex.id || `${ex.subjectId}-${ex.date}`)}@narxoz-flow`,
+      `SUMMARY:🎓 Экзамен: ${escIcs(c?.short || ex.title)}`,
+      `LOCATION:${escIcs(ex.room || 'Narxoz University')}`,
+      `DTSTART;TZID=Asia/Almaty:${fmtLocal(dt, startT)}`,
+      `DTEND;TZID=Asia/Almaty:${fmtLocal(dt, endT)}`,
+      'BEGIN:VALARM',
+      'TRIGGER:-P1D',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:Завтра экзамен: ${escIcs(ex.title)}`,
+      'END:VALARM',
+      'END:VEVENT'
+    );
+  }
+
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+
 export function downloadTextFile(filename, content, mime = 'text/calendar;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);

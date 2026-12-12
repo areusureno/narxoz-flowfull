@@ -6,10 +6,10 @@ import {
   getAllTasks, isTaskDone, computeSemesterGPA, addFocusMinutes, getFocusStreak,
 } from '../db.js';
 import { getCourses, getCourseMetrics } from '../courses.js';
-import { askUniversalAgentAI } from '../ai.js';
+import { askUniversalAgentAI, polishAcademicTextAI } from '../ai.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
-import { esc, showToast, isBurningTask, celebrateConfetti } from '../ui.js';
+import { esc, showToast, isBurningTask, celebrateConfetti, openSheet } from '../ui.js';
 import { haptic } from '../telegram.js';
 
 let activePanel = null; // null | 'ai' | 'focus'
@@ -316,6 +316,7 @@ function renderFloatingAiPanel() {
               '✉️ Напиши вежливое письмо преподу',
               '💻 Помоги разобрать задачу / код',
             ].map((q) => `<button type="button" class="chip" data-ai-quick="${esc(q)}" style="min-height:30px;font-size:.76rem">${esc(q)}</button>`).join('')}
+            <button type="button" class="chip" id="ai-polish-open" style="min-height:30px;font-size:.76rem">✍️ Проверить эссе / APA</button>
           </div>
         ` : chat.messages.map((m) => `
           <div class="ai-bubble ${m.role === 'user' ? 'user' : 'bot'}">${esc(m.text)}</div>
@@ -398,6 +399,59 @@ function renderFloatingAiPanel() {
 
   panel.querySelectorAll('[data-ai-quick]').forEach((btn) => {
     btn.addEventListener('click', () => sendQuestion(btn.dataset.aiQuick));
+  });
+
+  panel.querySelector('#ai-polish-open')?.addEventListener('click', () => {
+    activePanel = null;
+    renderFabDock();
+    openSheet('✍️ Academic Polish & APA / ГОСТ', `
+      <div class="stack" id="ap-box">
+        <form class="stack" id="ap-form">
+          <div class="field">
+            <label>Стиль оформления</label>
+            <select class="input" name="style">
+              <option value="APA 7th">APA 7th (Этика, English, международные)</option>
+              <option value="ГОСТ РК">ГОСТ (СРС / рефераты / курсовые)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Черновик эссе или СРС</label>
+            <textarea class="input" name="text" rows="5" required placeholder="Вставь абзац или черновик работы…"></textarea>
+          </div>
+          <button type="submit" class="btn btn-ai btn-full" id="ap-go">${icon('sparkles', 15)} Проверить стиль и оформление</button>
+        </form>
+      </div>
+    `, (box) => {
+      const out = box.querySelector('#ap-box');
+      box.querySelector('#ap-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const btn = box.querySelector('#ap-go');
+        btn.disabled = true;
+        btn.textContent = '✨ Проверяем стиль…';
+        try {
+          const res = await polishAcademicTextAI({ text: String(fd.get('text') || ''), style: String(fd.get('style') || 'APA 7th') });
+          out.innerHTML = `
+            <div class="row-between"><strong>Оценка стиля</strong><span class="badge badge-green mono">${res.score}/10</span></div>
+            ${res.issues.length ? `<div class="stack-xs"><strong class="sm">Что улучшить:</strong><ul class="exam-q-list xs">${res.issues.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></div>` : ''}
+            <div class="card card-flat stack-xs" style="padding:12px;background:var(--surface-2)">
+              <strong class="sm">Улучшенная версия:</strong>
+              <p class="sm" style="white-space:pre-wrap">${esc(res.polished)}</p>
+              <button type="button" class="btn btn-xs btn-primary" id="ap-copy">${icon('copy', 13)} Скопировать текст</button>
+            </div>
+            ${res.citations.length ? `<div class="stack-xs"><strong class="sm">Примеры ссылок:</strong><ul class="exam-q-list xs">${res.citations.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}
+          `;
+          out.querySelector('#ap-copy')?.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(res.polished);
+            showToast('Текст скопирован!', 'success');
+          });
+        } catch (err) {
+          showToast(err.message || 'Ошибка AI', 'error');
+          btn.disabled = false;
+          btn.textContent = 'Проверить стиль и оформление';
+        }
+      });
+    });
   });
 
   const form = panel.querySelector('#ai-float-form');

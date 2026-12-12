@@ -1079,3 +1079,40 @@
   .seg::-webkit-scrollbar { display: none; }
   .seg button { flex: 1 0 auto; padding: 0 11px; white-space: nowrap; }
 }
+
+
+/* ── Narxoz Flow 4.1: Тепловая карта нагрузки (Burnout Meter) + Пульс Нархоза (Опрос дня) ── */
+.burnout-strip {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px;
+}
+.burn-day {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 8px 4px; border-radius: var(--r-sm);
+  background: var(--surface-2); border: 1px solid var(--line);
+  text-align: center; transition: border-color .14s ease, transform .12s ease;
+}
+.burn-day:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.burn-day.lvl-low { border-bottom: 2.5px solid var(--green); }
+.burn-day.lvl-mid { border-bottom: 2.5px solid var(--amber); }
+.burn-day.lvl-high { border-bottom: 2.5px solid var(--crimson); background: var(--crimson-soft); }
+.burn-dot { width: 7px; height: 7px; border-radius: 50%; }
+.burn-day.lvl-low .burn-dot { background: var(--green); }
+.burn-day.lvl-mid .burn-dot { background: var(--amber); }
+.burn-day.lvl-high .burn-dot { background: var(--crimson); }
+
+.poll-opt {
+  position: relative; overflow: hidden; width: 100%; text-align: left;
+  padding: 10px 12px; border-radius: var(--r-sm);
+  background: var(--surface-2); border: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  transition: border-color .14s ease, transform .12s ease;
+}
+.poll-opt:hover { border-color: var(--line-strong); }
+.poll-opt:active { transform: scale(.99); }
+.poll-opt.picked { border-color: var(--crimson); }
+.poll-bar {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  background: var(--crimson-soft); pointer-events: none;
+  transition: width .35s ease;
+}
+.poll-opt > span { position: relative; z-index: 1; }

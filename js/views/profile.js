@@ -18,6 +18,7 @@ import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 import { esc, showToast, openSheet, renderHintBox } from '../ui.js';
 import { updateTopGradesBadge, openWrappedSheet } from '../widgets/grades-drawer.js';
+import { openLockScreenExportSheet } from './today.js';
 import { haptic } from '../telegram.js';
 
 const CAMPUS_LINKS = [
@@ -182,6 +183,19 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
           <a class="btn btn-xs btn-soft" href="https://t.me/${esc(CONFIG.TELEGRAM_BOT_USERNAME)}" target="_blank" rel="noopener">Открыть ${icon('externalLink', 12)}</a>
         </div>
       </div>
+
+      <div class="sync-service-card">
+        <div style="flex:1;min-width:190px">
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <strong>🍏 Экран блокировки iPhone / Mac</strong>
+            <span class="badge badge-soft">.ics календарь</span>
+          </div>
+          <div class="xs muted" style="margin-top:3px">Пары DU + горящие ДЗ Canvas + экзамены в Apple / Google Calendar с алертами</div>
+        </div>
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn btn-xs btn-primary" id="pr-ics-export">${icon('download', 13)} Экспорт .ics</button>
+        </div>
+      </div>
     </section>
 
     <!-- Опциональный личный ключ Google AI Studio (BYOK) -->
@@ -264,6 +278,7 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
   });
 
   root.querySelector('#pr-tg-link')?.addEventListener('click', () => { haptic('light'); openTelegramLinkSheet(); });
+  root.querySelector('#pr-ics-export')?.addEventListener('click', () => { haptic('light'); openLockScreenExportSheet(); });
 
   root.querySelector('#pr-gemini-form')?.addEventListener('submit', (e) => {
     e.preventDefault();

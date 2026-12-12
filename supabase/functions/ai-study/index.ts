@@ -55,9 +55,13 @@ Deno.serve(async (req) => {
               ? buildAgentChatPrompt(lang)
               : mode === 'cram_exam'
                 ? buildCramExamPrompt(subjectName, lang)
-                : mode === 'exam_summary'
-                  ? buildExamSummaryPrompt(subjectName, lang)
-                  : buildStudyPrompt(subjectName, lang);
+                : mode === 'syllabus_scan'
+                  ? buildSyllabusScanPrompt(subjectName, lang)
+                  : mode === 'academic_polish'
+                    ? buildAcademicPolishPrompt(lang)
+                    : mode === 'exam_summary'
+                      ? buildExamSummaryPrompt(subjectName, lang)
+                      : buildStudyPrompt(subjectName, lang);
 
     parts.push({ text: prompt });
     if (text && String(text).trim()) {
@@ -247,4 +251,30 @@ function buildCramExamPrompt(subjectName: string, lang: string) {
   "traps": ["Ловушка 1", "Ловушка 2"]
 }
 Сделай 5 cheatSheet, 6 practice и 3 traps.`;
+}
+
+function buildSyllabusScanPrompt(subjectName: string, lang: string) {
+  const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Проанализируй силлабус (PDF, фото или текст) курса "${subjectName || 'Дисциплина'}" Narxoz University и верни СТРОГО валидный JSON на ${langLabel} языке:
+{
+  "courseTitle": "Полное название курса",
+  "gradingScheme": "2rk или 1rk или summative",
+  "weights": { "rk1": 30, "rk2": 30, "exam": 40 },
+  "officeHours": "Часы консультаций или пусто",
+  "teacherEmail": "Почта препода или пусто",
+  "weeks": [{ "week": 1, "topic": "Тема недели", "focus": "Ключевое понятие" }],
+  "deadlines": [{ "title": "РК-1 / Квиз / Final", "date": "YYYY-MM-DD или пусто", "kind": "rk1|rk2|exam|hw" }]
+}`;
+}
+
+function buildAcademicPolishPrompt(lang: string) {
+  const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — строгий академический редактор Narxoz University (APA 7th, ГОСТ, чистый академический стиль).
+Проверь черновик студента и верни СТРОГО валидный JSON на ${langLabel} языке (поле polished — на языке исходного текста):
+{
+  "score": 8,
+  "issues": ["Слабое место или шаблон 1", "Слабое место 2"],
+  "polished": "Улучшенная академическая версия текста",
+  "citations": ["Пример оформления ссылки APA 7th / ГОСТ"]
+}`;
 }
