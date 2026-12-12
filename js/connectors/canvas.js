@@ -158,6 +158,17 @@ function mergeCanvasApiResponse(data) {
       g.exam = Math.round(gObj.exam * 10) / 10;
       g.examSource = 'canvas';
     }
+    // Сохраняем «сырой» снимок Canvas для детектора расхождений Canvas ↔ AIS DU
+    g.canvasSnap = {
+      ...(g.canvasSnap || {}),
+      ...(typeof gObj.rk1 === 'number' ? { rk1: Math.round(gObj.rk1 * 10) / 10 } : {}),
+      ...(typeof gObj.rk2 === 'number' ? { rk2: Math.round(gObj.rk2 * 10) / 10 } : {}),
+      ...(typeof gObj.exam === 'number' ? { exam: Math.round(gObj.exam * 10) / 10 } : {}),
+      ...(typeof gObj.canvasCurrentScore === 'number' && !Number.isNaN(gObj.canvasCurrentScore)
+        ? { current: Math.round(gObj.canvasCurrentScore * 10) / 10 }
+        : {}),
+      updatedAt: Date.now(),
+    };
   }
 
   // 3. Детальная разбивка заданий по оценкам внутри каждого курса

@@ -37,7 +37,7 @@ function openTelegramLinkSheet() {
   const bot = CONFIG.TELEGRAM_BOT_USERNAME;
   openSheet(`🤖 ${t('profile.tgTitle')}`, `
     <div class="stack" id="tg-link-box">
-      ${renderHintBox('После привязки бот @narxozflow_bot будет присылать уведомления о новых оценках Canvas, переносах дедлайнов, утренние пары и статус DU. Бот работает и в групповых чатах!', { iconName: 'zap', compact: true })}
+      ${renderHintBox('После привязки бот @narxozflow_bot откроет интерактивный пульт (пары, дедлайны с галочкой ✅, GPA, калькулятор Retake в ₸, сверку Canvas↔DU, AI-чат) + мгновенный авто-вход в Mini App без пароля!', { iconName: 'zap', compact: true })}
       <div class="center muted sm" style="padding:14px 0">Генерируем одноразовый код привязки…</div>
     </div>
   `, async (box) => {
@@ -59,7 +59,7 @@ function openTelegramLinkSheet() {
           <button type="button" class="btn btn-xs btn-soft" id="tg-copy-cmd">${icon('copy', 13)} Скопировать /start ${esc(code)}</button>
         </div>
         <div class="xs muted">
-          Доступные команды в боте: <code>/today</code> · <code>/deadlines</code> · <code>/gpa</code> · <code>/du</code> · 🎙 Голосовые заметки → задачи · 📸 Фото доски → AI-конспект.
+          Команды бота: <code>/menu</code> · <code>/today</code> · <code>/deadlines</code> · <code>/gpa</code> · <code>/retake</code> · <code>/audit</code> · <code>/cal</code> · <code>/ask</code> · <code>/settings</code>
         </div>
       `;
       out.querySelector('#tg-copy-cmd')?.addEventListener('click', async () => {
@@ -86,7 +86,8 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
         <div class="eyebrow">${esc(t('profile.eyebrow'))}</div>
         <h1>${esc(t('profile.title'))}</h1>
       </div>
-      <div class="row" style="gap:7px">
+      <div class="row" style="gap:7px;flex-wrap:wrap">
+        ${isAdmin() ? `<a class="btn btn-xs btn-primary" href="#admin" id="pr-founder-btn">👑 Founder Analytics</a>` : ''}
         <button type="button" class="btn btn-xs btn-soft" id="pr-tour" title="Повторить краткий гид">${icon('compass', 13)} Гид</button>
         <button type="button" class="btn btn-xs btn-ai" id="pr-wrapped">${icon('sparkles', 13)} Wrapped</button>
         <button type="button" class="btn btn-xs btn-soft" id="pr-theme">
@@ -192,15 +193,36 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
       <div class="sync-service-card">
         <div style="flex:1;min-width:190px">
           <div class="row" style="gap:6px;flex-wrap:wrap">
-            <strong>🍏 Экран блокировки iPhone / Mac</strong>
-            <span class="badge badge-soft">.ics календарь</span>
+            <strong>🍏 Живой календарь iPhone / Watch / Google</strong>
+            <span class="badge badge-green">WebCal · Авто</span>
           </div>
-          <div class="xs muted" style="margin-top:3px">Пары DU + горящие ДЗ Canvas + экзамены в Apple / Google Calendar с алертами</div>
+          <div class="xs muted" style="margin-top:3px">Авто-обновляемая подписка + .ics экспорт: пары DU, горящие ДЗ Canvas и экзамены на экране блокировки</div>
         </div>
         <div class="row" style="gap:6px">
-          <button type="button" class="btn btn-xs btn-primary" id="pr-ics-export">${icon('download', 13)} Экспорт .ics</button>
+          <button type="button" class="btn btn-xs btn-primary" id="pr-ics-export">${icon('calendar', 13)} Подключить</button>
         </div>
       </div>
+    </section>
+
+    <!-- Реферальная программа (Пригласи одногруппников -> Early Adopter) -->
+    <section class="card stack-sm" id="pr-ref-card">
+      <div class="row-between" style="flex-wrap:wrap;gap:6px">
+        <h3>🤝 Пригласи одногруппников</h3>
+        ${(db.profile.refCount || 0) >= 3
+          ? `<span class="badge badge-green">🏅 Campus Ambassador</span>`
+          : `<span class="badge badge-soft mono">Приглашено: ${Number(db.profile.refCount) || 0} / 3</span>`}
+      </div>
+      ${authed && db.profile.refCode ? `
+        <p class="xs muted">Поделись личной ссылкой в чате группы — когда по ней зайдут 3 одногруппника, откроется значок <strong>🏅 Early Adopter · Ambassador</strong>!</p>
+        <div class="founder-bar"><i style="width:${Math.min(100, Math.round(((Number(db.profile.refCount) || 0) / 3) * 100))}%;background:var(--crimson)"></i></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:2px">
+          <input class="input mono xs" id="pr-ref-url" readonly value="https://narxoz-flow.vercel.app/?ref=${esc(db.profile.refCode)}" style="flex:1;min-width:190px;height:38px" onclick="this.select()">
+          <button type="button" class="btn btn-xs btn-primary" id="pr-ref-copy">${icon('copy', 13)} Копировать</button>
+          <a class="btn btn-xs btn-soft" href="https://t.me/share/url?url=${encodeURIComponent(`https://narxoz-flow.vercel.app/?ref=${db.profile.refCode}`)}&text=${encodeURIComponent('Залетай в Narxoz Flow — живые оценки Canvas + DU, расписание, Банк РК и AI-агент в одном приложении!')}" target="_blank" rel="noopener">✈️ В Telegram</a>
+        </div>
+      ` : `
+        <p class="xs muted">Войди в аккаунт Narxoz Flow, чтобы получить личную реферальную ссылку и значок <strong>🏅 Early Adopter</strong>.</p>
+      `}
     </section>
 
     <!-- Опциональный личный ключ Google AI Studio (BYOK) -->
@@ -292,6 +314,17 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
 
   root.querySelector('#pr-tg-link')?.addEventListener('click', () => { haptic('light'); openTelegramLinkSheet(); });
   root.querySelector('#pr-ics-export')?.addEventListener('click', () => { haptic('light'); openLockScreenExportSheet(); });
+  root.querySelector('#pr-ref-copy')?.addEventListener('click', async () => {
+    const val = root.querySelector('#pr-ref-url')?.value || '';
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      haptic('success');
+      showToast('Реферальная ссылка скопирована!', 'success');
+    } catch {
+      showToast('Скопируй ссылку из поля', 'info');
+    }
+  });
 
   root.querySelector('#pr-gemini-form')?.addEventListener('submit', (e) => {
     e.preventDefault();

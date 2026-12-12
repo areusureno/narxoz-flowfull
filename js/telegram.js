@@ -1,4 +1,7 @@
-// Мост для Telegram Mini App (безопасно работает и как обычный PWA в браузере)
+// Нативный мост Telegram Mini App 4.4 (безопасно работает и как обычный PWA в браузере)
+// - Полноэкранный режим, синхронизация цвета шапки, HapticFeedback, BackButton
+// - Мгновенный криптографический авто-вход (HMAC-SHA256 initData) без пароля!
+import { CONFIG } from './config.js';
 
 function tg() {
   return window.Telegram?.WebApp || null;
@@ -7,6 +10,17 @@ function tg() {
 export function isTelegram() {
   const w = tg();
   return Boolean(w && w.initData && w.initData.length > 0);
+}
+
+export function getTelegramInitData() {
+  return String(tg()?.initData || '').trim();
+}
+
+export function getTelegramStartParam() {
+  const raw = tg()?.initDataUnsafe?.start_param
+    || new URLSearchParams(window.location.search).get('tgWebAppStartParam')
+    || '';
+  return String(raw).trim();
 }
 
 export function getTelegramUser() {
@@ -29,6 +43,7 @@ export function initTelegram() {
   try {
     w.ready();
     w.expand();
+    if (isTelegram()) document.documentElement.classList.add('in-telegram');
     if (typeof w.disableVerticalSwipes === 'function') w.disableVerticalSwipes();
     const applyViewport = () => {
       if (w.viewportStableHeight) {
@@ -44,8 +59,9 @@ export function syncTelegramTheme(theme) {
   const w = tg();
   if (!w) return;
   try {
-    const bg = theme === 'dark' ? '#020203' : '#E2DFD7';
-    const header = theme === 'dark' ? '#040406' : '#EFECE5';
+    const isDark = theme === 'dark' || theme === 'obsidian';
+    const bg = isDark ? '#020203' : '#E2DFD7';
+    const header = isDark ? '#040406' : '#EFECE5';
     w.setHeaderColor?.(header);
     w.setBackgroundColor?.(bg);
   } catch {}
@@ -65,6 +81,23 @@ export function setTelegramBackButton(visible, onClick) {
       bb.hide();
     }
   } catch {}
+}
+
+export async function tryTelegramWebAppAuth() {
+  const initData = getTelegramInitData();
+  if (!initData || !CONFIG.TELEGRAM_BOT_EDGE_URL) return { ok: false, reason: 'not_telegram' };
+  try {
+    const res = await fetch(`${CONFIG.TELEGRAM_BOT_EDGE_URL}?webapp-auth=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.ok) return { ok: false, reason: data?.error || `HTTP ${res.status}` };
+    return data; // { ok: true, linked: true, session } или { ok: true, linked: false, tgUser }
+  } catch (err) {
+    return { ok: false, reason: err?.message || 'network' };
+  }
 }
 
 export function haptic(type = 'light') {

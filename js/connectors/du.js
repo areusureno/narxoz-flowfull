@@ -185,6 +185,12 @@ export function applyDuSyncPayload(payload, { syncSchedule = true } = {}) {
         touched = true;
       }
       if (Number(row.credits) > 0) g.credits = Number(row.credits);
+      // Сохраняем «сырой» снимок AIS DU для детектора расхождений Canvas ↔ AIS DU
+      const duSnap = { ...(g.duSnap || {}), updatedAt: Date.now() };
+      if (typeof row.rk1 === 'number' && !Number.isNaN(row.rk1)) duSnap.rk1 = Math.round(row.rk1 * 10) / 10;
+      if (typeof row.rk2 === 'number' && !Number.isNaN(row.rk2) && row.rk2 > 0) duSnap.rk2 = Math.round(row.rk2 * 10) / 10;
+      if (typeof row.exam === 'number' && !Number.isNaN(row.exam) && row.exam > 0) duSnap.exam = Math.round(row.exam * 10) / 10;
+      g.duSnap = duSnap;
       if (touched) gradesCount++;
     }
   }

@@ -203,3 +203,159 @@ export function calculateUniversalCourseScore(g = {}, breakdown = []) {
     },
   };
 }
+
+// ── Narxoz Flow 4.4 (#6): Калькулятор Retake в тенге (₸) ──
+export function formatKzt(n) {
+  return `${Math.round(Number(n) || 0).toLocaleString('ru-RU')} ₸`;
+}
+
+export function computeCourseRetakeRisk(course, score, creditPriceKzt = 35000) {
+  const credits = Math.max(0, Number(course?.credits ?? 5));
+  const price = Math.max(5000, Number(creditPriceKzt) || 35000);
+  const fullCostKzt = credits * price;
+
+  if (credits === 0) {
+    return { credits: 0, fullCostKzt: 0, riskKzt: 0, level: 'passfail', requiredFinal: null, label: 'Зачёт (0 кр. · 0 ₸)' };
+  }
+
+  if (score.scheme === 'summative') {
+    if (score.total < 50) {
+      return {
+        credits,
+        fullCostKzt,
+        riskKzt: fullCostKzt,
+        level: 'high',
+        requiredFinal: null,
+        label: `Ниже 50% — риск Retake ~${formatKzt(fullCostKzt)}`,
+      };
+    }
+    return { credits, fullCostKzt, riskKzt: 0, level: 'safe', requiredFinal: null, label: `Безопасно · 0 ₸ риска` };
+  }
+
+  const reqPass = score.targets?.pass;
+  if (score.failedAdmission || reqPass === Infinity) {
+    return {
+      credits,
+      fullCostKzt,
+      riskKzt: fullCostKzt,
+      level: 'high',
+      requiredFinal: null,
+      label: `Допуск < 50% — риск Retake ~${formatKzt(fullCostKzt)} (${credits} кр.)`,
+    };
+  }
+
+  const need = Math.max(50, Math.min(100, Number(reqPass) || 50));
+  if (score.failedExam || need > 50) {
+    return {
+      credits,
+      fullCostKzt,
+      riskKzt: fullCostKzt,
+      level: 'warn',
+      requiredFinal: need,
+      label: `Сдай Final ≥ ${need}%, чтобы не платить ~${formatKzt(fullCostKzt)} за Retake`,
+    };
+  }
+
+  return {
+    credits,
+    fullCostKzt,
+    riskKzt: 0,
+    level: 'safe',
+    requiredFinal: 50,
+    label: `Безопасно · 0 ₸ риска (порог Final ≥ 50%)`,
+  };
+}
+
+export function computeSemesterRetakeSummary(metricsList = [], creditPriceKzt = 35000) {
+  let totalRiskKzt = 0;
+  let riskyCount = 0;
+  let highRiskCount = 0;
+  const rows = [];
+
+  for (const m of metricsList) {
+    const r = computeCourseRetakeRisk(m.course, m.score, creditPriceKzt);
+    rows.push({ course: m.course, score: m.score, retake: r });
+    if (r.riskKzt > 0) {
+      totalRiskKzt += r.riskKzt;
+      riskyCount++;
+      if (r.level === 'high') highRiskCount++;
+    }
+  }
+  return { totalRiskKzt, riskyCount, highRiskCount, rows, creditPriceKzt };
+}
+
+// ── Narxoz Flow 4.4 (#5): Детектор расхождений Canvas ↔ AIS DU ──
+export function detectCanvasDuMismatches(metricsList = []) {
+  const issues = [];
+  for (const m of metricsList) {
+    const g = m?.g || {};
+    const course = m?.course || {};
+    const cv = g.canvasSnap || {};
+    const du = g.duSnap || {};
+    let foundExact = false;
+
+    const compare = (field, cvVal, duVal) => {
+      if (typeof cvVal === 'number' && typeof duVal === 'number' && !Number.isNaN(cvVal) && !Number.isNaN(duVal)) {
+        const diff = Math.round((cvVal - duVal) * 10) / 10;
+        if (Math.abs(diff) > 2) {
+          foundExact = true;
+          issues.push({
+            courseId: course.id,
+            courseName: course.name || course.id,
+            courseCode: course.code || '',
+            teacherName: course.syncedTeacher || '',
+            field,
+            canvas: cvVal,
+            du: duVal,
+            diff,
+          });
+        }
+      }
+    };
+
+    compare('ВСК-1', cv.rk1, du.rk1);
+    compare('ВСК-2', cv.rk2, du.rk2);
+    compare('Final', cv.exam, du.exam);
+
+    // Запасная сверка для уже синхронизированных курсов без отдельных снимков
+    if (!foundExact && typeof g.canvasCurrentScore === 'number' && !Number.isNaN(g.canvasCurrentScore)) {
+      if (g.rk1Source === 'du' && typeof g.rk1 === 'number' && g.rk1 > 0 && g.rk2Source !== 'canvas') {
+        const diff = Math.round((g.canvasCurrentScore - g.rk1) * 10) / 10;
+        if (Math.abs(diff) >= 5) {
+          issues.push({
+            courseId: course.id,
+            courseName: course.name || course.id,
+            courseCode: course.code || '',
+            teacherName: course.syncedTeacher || '',
+            field: 'Текущий % / ВСК',
+            canvas: Math.round(g.canvasCurrentScore * 10) / 10,
+            du: Math.round(g.rk1 * 10) / 10,
+            diff,
+          });
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+export function buildAppealEmailText(issue, studentName = 'Студент') {
+  const teacherLine = issue.teacherName ? `Уважаемый(ая) ${issue.teacherName}!` : 'Здравствуйте!';
+  const diffAbs = Math.abs(issue.diff);
+  const subject = `Уточнение балла (${issue.field}) — ${issue.courseName}`;
+  const body = [
+    teacherLine,
+    '',
+    `Обращаюсь к Вам по дисциплине «${issue.courseName}»${issue.courseCode ? ` (${issue.courseCode})` : ''}.`,
+    `При сверке оценок заметил(а) расхождение по «${issue.field}»:`,
+    `• В Canvas LMS: ${issue.canvas}%`,
+    `• В AIS DU: ${issue.du}%`,
+    `• Разница: ${issue.diff > 0 ? `+${diffAbs}% в пользу Canvas` : `${diffAbs}%`}`,
+    '',
+    'Подскажите, пожалуйста, все ли выполненные задания учтены при переносе в AIS DU? При необходимости готов(а) приложить скриншоты ведомости из Canvas.',
+    '',
+    `С уважением,`,
+    studentName || 'Студент Narxoz University',
+  ].join('\n');
+  return { subject, body };
+}

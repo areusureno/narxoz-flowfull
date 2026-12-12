@@ -2,10 +2,11 @@
 // Никаких паролей, токенов или личных маркеров разработчика!
 export const CONFIG = {
   APP_NAME: 'Narxoz Flow',
-  APP_VERSION: '4.0',
+  APP_VERSION: '4.4',
   UNIVERSITY: 'Narxoz University',
   DEFAULT_GROUP: 'Narxoz University',
   DEFAULT_MAJOR: 'Бакалавриат · Narxoz',
+  DEFAULT_CREDIT_PRICE_KZT: 35000,
   UNIVERSITY_EMAIL_DOMAIN: 'narxoz.kz',
   TELEGRAM_BOT_USERNAME: 'narxozflow_bot',
 
@@ -16,6 +17,8 @@ export const CONFIG = {
   // URL задеплоенных Edge Functions и API
   AI_EDGE_URL: 'https://pcaroixxpeefkzkxzlci.supabase.co/functions/v1/ai-study',
   CANVAS_EDGE_URL: 'https://pcaroixxpeefkzkxzlci.supabase.co/functions/v1/canvas-sync',
+  TELEGRAM_BOT_EDGE_URL: 'https://pcaroixxpeefkzkxzlci.supabase.co/functions/v1/telegram-bot',
+  CALENDAR_EDGE_URL: 'https://pcaroixxpeefkzkxzlci.supabase.co/functions/v1/calendar-feed',
   CANVAS_DEFAULT_URL: 'https://canvas.narxoz.kz',
   DU_STATUS_API: '/api/du-status',
 };

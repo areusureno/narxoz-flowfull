@@ -1168,3 +1168,20 @@
   transition: color .14s ease, border-color .14s ease;
 }
 .ai-copy-reply:hover { color: var(--ink); border-color: var(--line-strong); }
+
+/* ── Narxoz Flow 4.4: Founder Analytics, Реферальная шкала, Telegram Mini App ── */
+#role-badge { cursor: pointer; }
+.founder-kpi-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+@media (min-width: 760px) {
+  .founder-kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.founder-bar {
+  height: 8px; width: 100%; border-radius: 999px;
+  background: var(--surface-3); overflow: hidden;
+}
+.founder-bar i {
+  display: block; height: 100%; border-radius: 999px;
+  transition: width .4s ease;
+}

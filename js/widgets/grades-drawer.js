@@ -1,7 +1,19 @@
-// Правая шторка «Мои оценки» (независимая кнопка сверху справа, стиль Canvas + живые % + GPA + Спасатель стипендии + Wrapped)
-import { db, computeSemesterGPA, getAllTasks, isTaskDone, getFocusStreak } from '../db.js';
+// Правая шторка «Мои оценки» (Narxoz Flow 4.4):
+// - Независимая кнопка сверху справа (стиль Canvas + живые % + GPA + Спасатель стипендии + Wrapped)
+// - Калькулятор Retake в тенге (₸) с настраиваемым тарифом за 1 кредит
+// - Детектор расхождений Canvas ↔ AIS DU (Auto-Audit) + 1-клик генератор письма преподавателю!
+import {
+  db, computeSemesterGPA, getAllTasks, isTaskDone, getFocusStreak,
+  getCreditPriceKzt, setCreditPriceKzt,
+} from '../db.js';
 import { getCourses, getCourseMetrics } from '../courses.js';
+import {
+  computeSemesterRetakeSummary, detectCanvasDuMismatches,
+  buildAppealEmailText, formatKzt,
+} from '../grades-math.js';
 import { refreshCanvasSync, isCanvasConnected, openCanvasConnectSheet } from '../connectors/canvas.js';
+import { isDuConnected } from '../connectors/du.js';
+import { openFloatingAI } from './fab-dock.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 import { esc, showToast, openSheet, renderHintBox } from '../ui.js';
@@ -16,6 +28,54 @@ export function updateTopGradesBadge() {
   if (!badge) return;
   const gpa = computeSemesterGPA();
   badge.textContent = gpa.hasRealData ? gpa.gpa.toFixed(2) : (gpa.rows.length ? `${gpa.gpa.toFixed(2)}*` : '—');
+}
+
+export function openAppealEmailSheet(issue) {
+  const { subject, body } = buildAppealEmailText(issue, db.profile?.displayName || 'Студент');
+  const fullText = `Тема: ${subject}\n\n${body}`;
+
+  openSheet('✉️ Письмо преподавателю (Сверка Canvas ↔ DU)', `
+    <div class="stack">
+      <div class="card card-flat stack-xs" style="padding:12px;border-color:var(--crimson-border);background:var(--surface-2)">
+        <div class="row-between" style="flex-wrap:wrap;gap:6px">
+          <strong class="sm">${esc(issue.courseName)}</strong>
+          <span class="badge badge-crimson mono">${esc(issue.field)}: ${issue.diff > 0 ? `+${issue.diff}` : issue.diff}%</span>
+        </div>
+        <div class="xs muted mono">Canvas LMS: <strong>${issue.canvas}%</strong> · AIS DU: <strong>${issue.du}%</strong></div>
+      </div>
+
+      <div class="field">
+        <label>Тема письма</label>
+        <input class="input" id="ap-subj" value="${esc(subject)}">
+      </div>
+      <div class="field">
+        <label>Текст обращения (можно отредактировать)</label>
+        <textarea class="textarea" id="ap-body" style="min-height:175px">${esc(body)}</textarea>
+      </div>
+
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" id="ap-copy" style="flex:1">${icon('copy', 15)} Скопировать письмо</button>
+        <button type="button" class="btn btn-ai" id="ap-ai">${icon('sparkles', 14)} В AI (KZ/EN)</button>
+      </div>
+    </div>
+  `, (box, close) => {
+    box.querySelector('#ap-copy')?.addEventListener('click', async () => {
+      const s = box.querySelector('#ap-subj')?.value || subject;
+      const b = box.querySelector('#ap-body')?.value || body;
+      try {
+        await navigator.clipboard.writeText(`Тема: ${s}\n\n${b}`);
+        haptic('success');
+        showToast('Письмо скопировано — вставляй в Outlook или Canvas Inbox!', 'success');
+      } catch {
+        showToast('Не удалось скопировать', 'error');
+      }
+    });
+    box.querySelector('#ap-ai')?.addEventListener('click', () => {
+      const b = box.querySelector('#ap-body')?.value || body;
+      close();
+      openFloatingAI(`Сделай это обращение к преподавателю максимально вежливым и аккуратным (и при необходимости переведи на казахский/английский):\n\n${b}`);
+    });
+  });
 }
 
 function schemeShortLabel(scheme) {
@@ -63,14 +123,14 @@ export function openWrappedSheet() {
     `• В фокусе: ${focusHrs} ч (стрик ${streak} дн.)`,
     topCourse ? `• Лучший курс: ${topCourse.subject.name} (${Math.round(topCourse.currentPct ?? topCourse.total)}%)` : '',
     `• Архетип: ${archetype}`,
-    `Собрано в Narxoz Flow 4.0 → https://narxoz-flow.vercel.app`,
+    `Собрано в Narxoz Flow → https://narxoz-flow.vercel.app`,
   ].filter(Boolean).join('\n');
 
   openSheet('Narxoz Semester Wrapped', `
     <div class="wrapped-card">
       <div class="row-between">
         <span class="badge" style="background:rgba(255,36,78,.22);color:#FF7A94">NARXOZ WRAPPED · ${esc(db.personal.syncMeta?.semester || '2026-2027')}</span>
-        <span class="mono xs" style="opacity:.7">4.0</span>
+        <span class="mono xs" style="opacity:.7">4.4</span>
       </div>
       <div>
         <div class="xs" style="opacity:.72;text-transform:uppercase;letter-spacing:.08em">Твой архетип семестра</div>
@@ -131,6 +191,11 @@ export function openGradesDrawer() {
     const gpa = computeSemesterGPA();
     const courses = getCourses();
     const metrics = courses.map((c) => getCourseMetrics(c.id));
+    const creditPrice = getCreditPriceKzt();
+    const retakeSummary = computeSemesterRetakeSummary(metrics, creditPrice);
+    const retakeById = new Map(retakeSummary.rows.map((r) => [r.course.id, r.retake]));
+    const mismatches = detectCanvasDuMismatches(metrics);
+    const bothSynced = isCanvasConnected() && isDuConnected();
 
     box.innerHTML = `
       <div class="drawer-head">
@@ -144,6 +209,7 @@ export function openGradesDrawer() {
         </div>
       </div>
 
+      <!-- Сводка GPA + Спасатель стипендии -->
       <div class="card card-flat" style="padding:14px;background:var(--surface-2)">
         <div class="row-between">
           <div>
@@ -166,11 +232,56 @@ export function openGradesDrawer() {
         </div>
       </div>
 
+      <!-- Калькулятор Retake в тенге (₸) -->
+      ${courses.length ? `
+        <div class="card card-flat stack-xs" style="padding:12px 14px;background:var(--surface-2);${retakeSummary.totalRiskKzt > 0 ? 'border-color:var(--crimson-border)' : ''}">
+          <div class="row-between" style="gap:6px;flex-wrap:wrap">
+            <strong class="sm">💸 Калькулятор Retake (₸)</strong>
+            <span class="badge ${retakeSummary.totalRiskKzt > 0 ? 'badge-crimson' : 'badge-green'} mono">
+              ${retakeSummary.totalRiskKzt > 0 ? `Риск ~${formatKzt(retakeSummary.totalRiskKzt)}` : '0 ₸ риска ✓'}
+            </span>
+          </div>
+          <div class="row-between" style="gap:6px;flex-wrap:wrap">
+            <span class="xs muted">Тариф 1 кредита:</span>
+            <div class="row" style="gap:4px;flex-wrap:wrap">
+              ${[28000, 35000, 42000, 50000].map((p) => `
+                <button type="button" class="chip${creditPrice === p ? ' active' : ''}" data-gd-price="${p}" style="min-height:26px;padding:0 8px;font-size:.72rem">${Math.round(p / 1000)}k ₸</button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- Детектор расхождений Canvas ↔ AIS DU -->
+      ${mismatches.length ? `
+        <div class="card card-flat stack-xs" style="padding:12px 14px;border-color:var(--crimson-border);background:var(--crimson-soft)">
+          <div class="row-between">
+            <strong class="sm" style="color:var(--crimson-strong)">🔍 Расхождения Canvas ↔ DU (${mismatches.length})</strong>
+            <span class="xs muted">&gt; 2%</span>
+          </div>
+          ${mismatches.map((iss, idx) => `
+            <div class="rk-mini-row" style="background:var(--surface);padding:8px 10px;border-radius:var(--r-sm)">
+              <div style="min-width:0;flex:1">
+                <div style="font-weight:750;font-size:.82rem">${esc(iss.courseName)} · ${esc(iss.field)}</div>
+                <div class="xs mono muted">Canvas <strong>${iss.canvas}%</strong> vs DU <strong>${iss.du}%</strong> (<span style="color:var(--crimson-strong)">${iss.diff > 0 ? `+${iss.diff}` : iss.diff}%</span>)</div>
+              </div>
+              <button type="button" class="btn btn-xs btn-primary" data-gd-appeal="${idx}" title="Сгенерировать письмо преподавателю">✉️ Письмо</button>
+            </div>
+          `).join('')}
+        </div>
+      ` : bothSynced ? `
+        <div class="row" style="gap:6px;padding:8px 12px;border-radius:var(--r-sm);background:var(--surface-2);border:1px solid var(--line)">
+          <span style="color:var(--green)">${icon('check', 14)}</span>
+          <span class="xs muted"><strong>Сверка Canvas ↔ AIS DU:</strong> расхождений &gt; 2% не найдено</span>
+        </div>
+      ` : ''}
+
       ${metrics.length ? `<div class="stack-sm">
         ${metrics.map(({ course, score }) => {
           const pct = score.currentPct;
           const pctColor = pct === null ? 'var(--ink-3)' : pct >= 70 ? 'var(--green)' : pct >= 50 ? 'var(--amber)' : 'var(--crimson-strong)';
           const hint = targetHintText(score);
+          const rt = retakeById.get(course.id);
           const rkSummary = score.scheme === 'summative'
             ? `Суммативно: ${Math.round(score.total)}%`
             : score.scheme === '1rk'
@@ -186,6 +297,7 @@ export function openGradesDrawer() {
               <span class="badge badge-soft">${schemeShortLabel(score.scheme)} · ${score.grade.letter}</span>
             </div>
             ${hint ? `<div class="xs" style="color:${score.failedAdmission ? 'var(--crimson-strong)' : 'var(--ink-2)'}">${esc(hint)}</div>` : ''}
+            ${rt && rt.riskKzt > 0 ? `<div class="xs mono" style="color:${rt.level === 'high' ? 'var(--crimson-strong)' : 'var(--amber)'}">💸 ${esc(rt.label)}</div>` : ''}
           </button>`;
         }).join('')}
       </div>` : `<div class="empty-box"><strong class="sm">Курсов пока нет</strong><p class="xs muted" style="margin-top:4px">Как только синхронизируешь Canvas или DU (либо добавишь курс вручную), все баллы и прогноз стипендии появятся здесь.</p></div>`}
@@ -201,6 +313,21 @@ export function openGradesDrawer() {
     box.querySelector('#gd-connect-empty')?.addEventListener('click', () => {
       closeGradesDrawer();
       openCanvasConnectSheet(() => { updateTopGradesBadge(); window.dispatchEvent(new CustomEvent('nf:data-updated')); });
+    });
+    box.querySelectorAll('[data-gd-price]').forEach((b) => {
+      b.addEventListener('click', () => {
+        haptic('light');
+        setCreditPriceKzt(Number(b.dataset.gdPrice));
+        paint();
+      });
+    });
+    box.querySelectorAll('[data-gd-appeal]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const iss = mismatches[Number(b.dataset.gdAppeal)];
+        if (!iss) return;
+        closeGradesDrawer();
+        openAppealEmailSheet(iss);
+      });
     });
     box.querySelector('#gd-sync')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;

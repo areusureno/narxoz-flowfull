@@ -10,6 +10,7 @@ import {
   db, getSchedule, getAllTasks, isTaskDone, toggleTaskDone,
   computeSemesterGPA, upsertPersonalLesson, deletePersonalLesson,
   getFreshAccessToken, isAuthenticated, isAdmin, matchSubjectByName, addManualCourse,
+  getOrCreateCalendarToken,
 } from '../db.js';
 import { getCourses, getCourseById, getCourseMetrics } from '../courses.js';
 import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet, formatRelativeSync } from '../connectors/canvas.js';
@@ -147,33 +148,48 @@ export function openLockScreenExportSheet() {
   const sched = getSchedule().filter((l) => !l.canceled);
   const openTasks = getAllTasks().filter((tk) => !isTaskDone(tk.id) && tk.due);
   const exams = Array.isArray(db.personal.exams) ? db.personal.exams.filter((e) => e.date) : [];
+  const authed = isAuthenticated();
 
-  openSheet('🍏 Экран блокировки iPhone / Mac', `
+  openSheet('🍏 Живой календарь iPhone / Mac / Google', `
     <div class="stack">
       <div class="card card-flat stack-xs" style="padding:14px;background:var(--surface-2)">
-        <strong>Что попадёт в Apple / Google Calendar:</strong>
+        <strong>Что синхронизируется в твой календарь:</strong>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:4px">
           <span class="badge badge-soft mono">📅 Пар в неделю: ${sched.length}</span>
           <span class="badge badge-crimson mono">🔥 Открытых ДЗ: ${openTasks.length}</span>
           <span class="badge badge-amber mono">🎓 Экзаменов: ${exams.length}</span>
         </div>
-        <p class="xs muted" style="margin-top:6px">Автоматические напоминания: за 15 мин до пары, за 3 часа до дедлайна ДЗ и за 1 день до экзамена!</p>
+        <p class="xs muted" style="margin-top:6px">Алерты: за 15 мин до пары, за 3 ч до ДЗ и за 1 день до экзамена.</p>
       </div>
 
-      <button type="button" class="btn btn-primary btn-full" id="ics-dl-now">
-        ${icon('download', 15)} Скачать narxoz-flow-calendar.ics
-      </button>
+      <!-- Живая авто-подписка WebCal (обновляется сама!) -->
+      <div class="card card-flat stack-sm" style="padding:14px;border-color:var(--crimson-border)" id="wc-live-box">
+        <div class="row-between" style="flex-wrap:wrap;gap:6px">
+          <strong class="sm">⚡ Живая авто-подписка (рекомендуем)</strong>
+          <span class="badge badge-green">Авто-обновление</span>
+        </div>
+        <p class="xs muted">Подписываешься 1 раз — все новые дедлайны Canvas и изменения пар обновляются сами на экране блокировки iPhone и Apple Watch!</p>
+        ${authed
+          ? `<div class="xs muted center" style="padding:8px 0" id="wc-status">Загружаем персональную WebCal-ссылку…</div>`
+          : `<div class="nf-hint">Войди в облачный аккаунт Narxoz Flow, чтобы получить живую авто-обновляемую ссылку (или скачай разовый <code>.ics</code> файл ниже).</div>`}
+      </div>
+
+      <div class="row" style="gap:8px">
+        <button type="button" class="btn btn-soft btn-full" id="ics-dl-now">
+          ${icon('download', 15)} Скачать разовый .ics файл
+        </button>
+      </div>
 
       <div class="card card-flat stack-xs" style="padding:13px;background:var(--surface-2)">
-        <strong class="sm">Как вывести прямо на экран блокировки iPhone (15 сек):</strong>
+        <strong class="sm">Как вывести на экран блокировки iPhone (15 сек):</strong>
         <ol class="exam-q-list xs">
-          <li>Нажми кнопку выше в Safari на iPhone (или Mac) → выбери <strong>«Добавить все»</strong> в родной Календарь.</li>
-          <li>Зажми экран блокировки iPhone → <strong>Настроить → Экран блокировки → Добавить виджеты</strong>.</li>
-          <li>Выбери виджет <strong>«Календарь (Следующее событие)»</strong> — теперь твоя следующая пара и ближайший дедлайн Canvas всегда перед глазами!</li>
+          <li>Нажми <strong>«Подписаться в Apple Calendar»</strong> (iPhone/Mac) — подтверди подписку в 1 тап.</li>
+          <li>Для <strong>Google Calendar</strong> скопируй HTTPS-ссылку → Другие календари (+) → Добавить по URL.</li>
+          <li>Зажми экран блокировки iPhone → <strong>Настроить → Добавить виджет «Календарь»</strong> — ближайшая пара и дедлайн всегда перед глазами!</li>
         </ol>
       </div>
     </div>
-  `, (box, close) => {
+  `, async (box, close) => {
     box.querySelector('#ics-dl-now')?.addEventListener('click', () => {
       haptic('success');
       const ics = generateLockScreenICS({ schedule: sched, tasks: openTasks, exams, getCourseById });
@@ -181,6 +197,53 @@ export function openLockScreenExportSheet() {
       showToast('Файл календаря скачан — открой его, чтобы добавить в Apple Calendar!', 'success');
       close();
     });
+
+    if (!authed) return;
+    const hostBox = box.querySelector('#wc-live-box');
+    const renderFeedControls = async (rotate = false) => {
+      try {
+        const tok = await getOrCreateCalendarToken(rotate);
+        const isProdHost = window.location.hostname.endsWith('.vercel.app');
+        const httpsUrl = isProdHost
+          ? `${window.location.origin}/api/cal?token=${encodeURIComponent(tok)}`
+          : `https://narxoz-flow.vercel.app/api/cal?token=${encodeURIComponent(tok)}`;
+        const webcalUrl = httpsUrl.replace(/^https?:\/\//i, 'webcal://');
+
+        const statusEl = hostBox.querySelector('#wc-status');
+        if (statusEl) {
+          statusEl.outerHTML = `
+            <div class="stack-xs" id="wc-status">
+              <a class="btn btn-primary btn-full" href="${esc(webcalUrl)}">
+                🍏 Подписаться в Apple Calendar (iPhone / Mac)
+              </a>
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn btn-xs btn-soft" id="wc-copy" style="flex:1">${icon('copy', 13)} Копировать URL (Google Calendar)</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="wc-rotate" title="Перевыпустить секретную ссылку">${icon('rotate', 13)}</button>
+              </div>
+              <input class="input mono xs" readonly value="${esc(httpsUrl)}" style="height:34px;font-size:.72rem;opacity:.85" onclick="this.select()">
+            </div>
+          `;
+          hostBox.querySelector('#wc-copy')?.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(httpsUrl);
+              haptic('success');
+              showToast('Живая ссылка скопирована — вставь в Google или Apple Calendar!', 'success');
+            } catch {
+              showToast('Скопируй ссылку из поля ниже', 'info');
+            }
+          });
+          hostBox.querySelector('#wc-rotate')?.addEventListener('click', async () => {
+            if (!confirm('Перевыпустить секретную ссылку календаря? Старая ссылка перестанет обновляться.')) return;
+            await renderFeedControls(true);
+            showToast('Ссылка обновлена', 'success');
+          });
+        }
+      } catch (err) {
+        const statusEl = hostBox.querySelector('#wc-status');
+        if (statusEl) statusEl.innerHTML = `<span class="xs muted">⚠️ ${esc(err.message || 'Не удалось создать живую ссылку')}</span>`;
+      }
+    };
+    renderFeedControls(false);
   });
 }
 
@@ -265,7 +328,7 @@ function buildLiveCardHtml(st) {
         ${st.kind === 'live' ? '<i class="live-dot"></i>' : icon('check', 13)}
         <span>${esc(st.pill)}</span>
       </span>
-      <span class="mono xs" style="opacity:.82">Narxoz 4.3</span>
+      <span class="mono xs" style="opacity:.82">Narxoz 4.4</span>
     </div>
     <h2 style="margin-top:12px;font-size:1.38rem;line-height:1.18">${esc(st.title)}</h2>
     <p class="sm" style="margin-top:5px;opacity:.88">${esc(st.sub)}</p>

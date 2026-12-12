@@ -6,13 +6,17 @@
 import {
   initDB, db, isAdmin, isAuthenticated, shouldShowAuthGate,
   decodeScheduleShare, replacePersonalSchedule,
+  applyExternalSession, captureReferralFromUrl,
 } from './db.js';
 import { CONFIG } from './config.js';
 import { openAuthGate } from './auth-gate.js';
 import { initDuExtensionBridge, decodeDuShare, applyDuSyncPayload } from './connectors/du.js';
 import { icon } from './icons.js';
 import { applyStaticTranslations, cycleLang } from './i18n.js';
-import { initTelegram, syncTelegramTheme, setTelegramBackButton, haptic } from './telegram.js';
+import {
+  initTelegram, isTelegram, getTelegramStartParam, tryTelegramWebAppAuth,
+  syncTelegramTheme, setTelegramBackButton, haptic,
+} from './telegram.js';
 import { initialsOf, showToast, celebrateConfetti } from './ui.js';
 import { openGradesDrawer, updateTopGradesBadge } from './widgets/grades-drawer.js';
 import { renderFabDock, openFloatingFocus, toggleFloatingAI, closeFabPanels } from './widgets/fab-dock.js';
@@ -31,6 +35,7 @@ async function loadView(key) {
   else if (key === 'tasks') mod = await import('./views/tasks.js');
   else if (key === 'teachers') mod = await import('./views/teachers.js');
   else if (key === 'profile') mod = await import('./views/profile.js');
+  else if (key === 'admin') mod = await import('./views/admin.js');
   viewCache[key] = mod;
   return mod;
 }
@@ -176,7 +181,7 @@ async function render() {
     setTelegramBackButton(true, () => { location.hash = '#learn'; });
   } else if (name === 'teachers' && segs[1] && segs[1] !== 'bank' && segs[1] !== 'profs') {
     setTelegramBackButton(true, () => { location.hash = '#teachers/profs'; });
-  } else if (name === 'profile') {
+  } else if (name === 'profile' || name === 'admin') {
     setTelegramBackButton(true, () => { location.hash = '#today'; });
   } else {
     setTelegramBackButton(false);
@@ -195,6 +200,20 @@ async function render() {
     } else if (name === 'tasks') {
       const mod = await loadView('tasks');
       if (seq === renderSeq) mod.renderTasks(appEl);
+    } else if (name === 'admin') {
+      if (!isAdmin()) {
+        history.replaceState(null, '', '#profile');
+        const mod = await loadView('profile');
+        if (seq === renderSeq) mod.renderProfile(appEl, {
+          onAuthChange: () => render(),
+          onOpenAuthGate: () => launchAuthGate(true),
+          onToggleTheme: toggleTheme,
+          getTheme,
+        });
+      } else {
+        const mod = await loadView('admin');
+        if (seq === renderSeq) await mod.renderAdmin(appEl);
+      }
     } else if (name === 'profile') {
       const mod = await loadView('profile');
       if (seq === renderSeq) mod.renderProfile(appEl, {
@@ -214,7 +233,17 @@ async function render() {
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
-// События шапки
+// События шапки и тактильный отклик в Telegram Mini App
+document.querySelectorAll('[data-nav]').forEach((a) => {
+  a.addEventListener('click', () => haptic('selection'));
+});
+document.getElementById('role-badge')?.addEventListener('click', (e) => {
+  if (!isAdmin()) return;
+  e.preventDefault();
+  e.stopPropagation();
+  haptic('light');
+  location.hash = '#admin';
+});
 document.getElementById('theme-btn')?.addEventListener('click', toggleTheme);
 document.getElementById('login-pill-btn')?.addEventListener('click', () => {
   haptic('light');
@@ -249,7 +278,37 @@ setInterval(() => {
 (async function boot() {
   initTelegram();
   setTheme(getTheme());
+
+  // Сохраняем реферальный код (?ref=NFXXXXX или Telegram start_param=ref_NFXXXXX)
+  const tgStart = getTelegramStartParam();
+  if (tgStart.toLowerCase().startsWith('ref_')) {
+    captureReferralFromUrl(tgStart.slice(4));
+  } else {
+    captureReferralFromUrl();
+  }
+
   await initDB();
+
+  // Нативный авто-вход внутри Telegram Mini App (@narxozflow_bot) за 0.5 сек без пароля!
+  if (isTelegram() && !isAuthenticated()) {
+    const tgAuth = await tryTelegramWebAppAuth();
+    if (tgAuth?.ok && tgAuth.linked && tgAuth.session) {
+      const ok = await applyExternalSession(tgAuth.session);
+      if (ok) {
+        haptic('success');
+        showToast('⚡ Авто-вход через Telegram!', 'success');
+      }
+    }
+  }
+
+  // Deep-link из Telegram start_param (например: grades, tasks, reg, learn, profile)
+  if (tgStart && !tgStart.toLowerCase().startsWith('ref_')) {
+    if (tgStart === 'grades') setTimeout(() => openGradesDrawer(), 220);
+    else if (['today', 'learn', 'reg', 'tasks', 'teachers', 'profile'].includes(tgStart)) {
+      history.replaceState(null, '', `#${tgStart}`);
+    }
+  }
+
   renderFabDock();
   await render();
 

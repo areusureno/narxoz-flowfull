@@ -89,6 +89,9 @@ export const db = {
     groupCode: CONFIG.DEFAULT_GROUP,
     role: 'student',
     email: '',
+    refCode: '',
+    refCount: 0,
+    referredBy: null,
   },
   cloudSchemaReady: true,
   banner: '',
@@ -122,6 +125,7 @@ function createDefaultPersonal() {
     aiChats: [], // [{ id, title, createdAt, updatedAt, messages: [{ role, text, ts }] }]
     regPlans: { A: [], B: [], C: [] },
     hiddenRegSubjects: [],
+    creditPriceKzt: CONFIG.DEFAULT_CREDIT_PRICE_KZT || 35000,
     courseMaterials: {}, // courseId -> [{ id, module, title, kind, url, downloadUrl, size }]
     courseSyllabi: {}, // courseId -> { courseTitle, gradingScheme, weights, officeHours, teacherEmail, weeks, deadlines, savedAt }
     gradeBreakdown: {}, // courseId -> [{ id, title, groupName, groupWeight, bucket, score, maxScore, due, state, comment, htmlUrl }]
@@ -408,8 +412,14 @@ async function syncAuthenticatedUser() {
         groupCode: prof.group_code || db.profile.groupCode,
         role: prof.role === 'admin' ? 'admin' : 'student',
         email: db.session?.user?.email || '',
+        refCode: prof.ref_code || db.profile.refCode || '',
+        refCount: Number(prof.ref_count) || 0,
+        referredBy: prof.referred_by || null,
       };
       write(LS.profile, db.profile);
+    }
+    if (!db.profile.referredBy) {
+      claimPendingReferral().catch(() => {});
     }
     const st = Array.isArray(states) ? states[0] : null;
     if (st?.state && (st.state.updatedAt || 0) > (db.personal.updatedAt || 0)) {
@@ -545,12 +555,25 @@ export function resetLocalUserData() {
     groupCode: CONFIG.DEFAULT_GROUP,
     role: 'student',
     email: '',
+    refCode: '',
+    refCount: 0,
+    referredBy: null,
   };
   write(LS.personal, db.personal);
   write(LS.profile, db.profile);
   for (const k of ['nf3_canvas_local_creds', 'nf4_stream_chats_cache', 'nf4_poll_cache_v1', 'nf4_reg_sections_extra']) {
     try { localStorage.removeItem(k); } catch {}
   }
+}
+
+export async function applyExternalSession(sess) {
+  if (!sess?.access_token || !sess?.user?.id) return false;
+  resetPersonalForAccountSwitch(sess.user.id);
+  saveSession(sess);
+  exitGuestMode();
+  db.profile.email = sess.user.email || db.profile.email || '';
+  await syncFromCloud().catch(() => {});
+  return true;
 }
 
 export async function signOut() {
@@ -596,6 +619,70 @@ export async function createTelegramLinkCode() {
   });
   if (!code || typeof code !== 'string') throw new Error('Выполни миграцию supabase-telegram-bot.sql в Supabase');
   return code;
+}
+
+// ── Живой календарь (WebCal), Рефералы, Founder Analytics и Тариф Retake (4.4) ──
+const PENDING_REF_KEY = 'nf4_pending_ref_code';
+
+export function captureReferralFromUrl(extraCode = '') {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = extraCode || params.get('ref') || '';
+    const clean = String(raw).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (clean.length >= 4 && clean.length <= 16) {
+      localStorage.setItem(PENDING_REF_KEY, clean);
+      return clean;
+    }
+  } catch {}
+  return '';
+}
+
+export async function claimPendingReferral() {
+  if (!isAuthenticated() || !db.cloudSchemaReady) return null;
+  let code = '';
+  try { code = localStorage.getItem(PENDING_REF_KEY) || ''; } catch {}
+  if (!code) return null;
+  const res = await restFetch('rpc/nf4_claim_referral', {
+    method: 'POST',
+    requireAuth: true,
+    body: { p_code: code },
+  }).catch(() => null);
+  if (res && (res.ok || res.reason === 'already_claimed' || res.reason === 'not_found')) {
+    try { localStorage.removeItem(PENDING_REF_KEY); } catch {}
+  }
+  return res;
+}
+
+export async function getOrCreateCalendarToken(rotate = false) {
+  if (!isAuthenticated()) throw new Error('Сначала войди в аккаунт Narxoz Flow');
+  const tok = await restFetch('rpc/nf4_get_or_create_cal_token', {
+    method: 'POST',
+    requireAuth: true,
+    body: { p_rotate: Boolean(rotate) },
+  });
+  if (!tok || typeof tok !== 'string') throw new Error('Не удалось получить ссылку календаря');
+  return tok;
+}
+
+export async function fetchFounderAnalytics() {
+  if (!isAdmin()) throw new Error('Доступ только для администратора');
+  return restFetch('rpc/nf4_founder_analytics', {
+    method: 'POST',
+    requireAuth: true,
+    body: {},
+  });
+}
+
+export function getCreditPriceKzt() {
+  const n = Number(db.personal.creditPriceKzt);
+  return Number.isFinite(n) && n >= 5000 ? Math.round(n) : (CONFIG.DEFAULT_CREDIT_PRICE_KZT || 35000);
+}
+
+export function setCreditPriceKzt(val) {
+  const clean = Math.max(5000, Math.min(250000, Math.round(Number(val) || 35000)));
+  db.personal.creditPriceKzt = clean;
+  savePersonal();
+  return clean;
 }
 
 export function commitPersonalState() {

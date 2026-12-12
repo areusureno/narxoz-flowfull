@@ -10,8 +10,10 @@ import {
   updateSubjectGrade, toggleTaskDone, isTaskDone, rateFlashCard, getFlashState,
   renameCourse, deleteCourse, restoreHiddenCourses, getExamReports,
   importManyTasks, commitPersonalState, addManualCourse,
+  getCreditPriceKzt, setCreditPriceKzt,
 } from '../db.js';
 import { getCourses, getCourseById, getCourseMetrics, calculateCourseScore } from '../courses.js';
+import { computeCourseRetakeRisk, detectCanvasDuMismatches, formatKzt } from '../grades-math.js';
 import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet } from '../connectors/canvas.js';
 import { openDuConnectSheet } from '../connectors/du.js';
 import { generateStudyTopicAI, generateCramSheetAI, scanSyllabusAI } from '../ai.js';
@@ -21,7 +23,7 @@ import {
   esc, showToast, openSheet, renderRingSVG, renderFormulaBlock,
   bindCopyButtons, formatDue, renderHintBox, celebrateConfetti,
 } from '../ui.js';
-import { updateTopGradesBadge } from '../widgets/grades-drawer.js';
+import { updateTopGradesBadge, openAppealEmailSheet } from '../widgets/grades-drawer.js';
 import { openFloatingAI } from '../widgets/fab-dock.js';
 import { haptic } from '../telegram.js';
 
@@ -369,7 +371,10 @@ function renderCourseDetail(root, courseId, tabArg) {
       groupedMats[k].push(m);
     }
 
-    const retakeCostTenge = (Number(course.credits) || 5) * 28000;
+    const creditPrice = getCreditPriceKzt();
+    const courseCredits = Number(g.credits ?? course.credits ?? 5);
+    const retakeInfo = computeCourseRetakeRisk({ ...course, credits: courseCredits }, simObj, creditPrice);
+    const courseAuditIssues = detectCanvasDuMismatches([metrics]);
 
     root.innerHTML = `<div class="view-in stack">
       <div class="row-between" style="flex-wrap:wrap;gap:8px">
@@ -524,21 +529,51 @@ function renderCourseDetail(root, courseId, tabArg) {
               </div>
             `}
 
-            <!-- Спасатель стипендии и Гранта -->
+            <!-- Детектор расхождений Canvas ↔ AIS DU для этого курса -->
+            ${courseAuditIssues.length ? `
+              <div class="card card-flat stack-xs" style="padding:12px;border-color:var(--crimson-border);background:var(--crimson-soft)">
+                <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                  <strong class="sm" style="color:var(--crimson-strong)">🔍 Найдено расхождение Canvas ↔ AIS DU</strong>
+                  <button type="button" class="btn btn-xs btn-primary" id="gr-appeal-btn">✉️ Письмо преподу</button>
+                </div>
+                ${courseAuditIssues.map((iss) => `
+                  <div class="xs mono">
+                    <strong>${esc(iss.field)}:</strong> Canvas <strong>${iss.canvas}%</strong> vs DU <strong>${iss.du}%</strong>
+                    (<span style="color:var(--crimson-strong)">${iss.diff > 0 ? `+${iss.diff}` : iss.diff}%</span>)
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+
+            <!-- Спасатель стипендии и Калькулятор Retake в ₸ -->
             <div class="card card-flat stack-xs" style="padding:12px;background:var(--surface-2)">
-              <strong class="sm">🛡 Спасатель стипендии и Гранта</strong>
+              <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                <strong class="sm">🛡 Спасатель стипендии и Retake (₸)</strong>
+                <span class="badge ${retakeInfo.riskKzt > 0 ? 'badge-crimson' : 'badge-green'} mono">
+                  ${retakeInfo.riskKzt > 0 ? `Риск ~${formatKzt(retakeInfo.riskKzt)}` : '0 ₸ риска ✓'}
+                </span>
+              </div>
               ${simScheme === 'summative' ? `
                 <div class="xs">Текущий балл: <strong class="mono">${simSum}%</strong> · ${simSum >= 70 ? 'Стипендия в безопасности ✓' : `Нужно ещё +${70 - simSum}% до стипендии (70%).`}</div>
               ` : simObj.failedAdmission ? `
-                <div class="xs" style="color:var(--crimson-strong)">⚠️ Средний балл допуска (${simObj.admission.toFixed(1)}) ниже 50 — риск недопуска/ретейка (~${retakeCostTenge.toLocaleString('ru-RU')} ₸).</div>
+                <div class="xs" style="color:var(--crimson-strong)">⚠️ Средний балл допуска (${simObj.admission.toFixed(1)}) ниже 50 — риск недопуска/Retake (<strong>~${formatKzt(retakeInfo.fullCostKzt)}</strong>).</div>
               ` : `
                 <div class="row" style="gap:8px;flex-wrap:wrap">
                   <span class="badge ${simObj.targets.pass <= 100 ? 'badge-soft' : 'badge-crimson'} mono">Порог 50%: Final ≥ ${simObj.targets.pass === Infinity ? '—' : simObj.targets.pass}</span>
                   <span class="badge ${simObj.targets.scholarship <= 100 ? 'badge-green' : 'badge-crimson'} mono">Стипендия 70%: Final ≥ ${simObj.targets.scholarship === Infinity ? 'недост.' : simObj.targets.scholarship}</span>
                   <span class="badge badge-soft mono">A− (90%): Final ≥ ${simObj.targets.Aminus === Infinity ? 'недост.' : simObj.targets.Aminus}</span>
                 </div>
-                <div class="xs muted">Ориентировочная цена ретейка по курсу (${course.credits || 5} кр.): ~${retakeCostTenge.toLocaleString('ru-RU')} ₸</div>
+                <div class="xs" style="color:${retakeInfo.riskKzt > 0 ? 'var(--amber)' : 'var(--ink-2)'}">${esc(retakeInfo.label)}</div>
               `}
+              <div class="row-between" style="padding-top:6px;border-top:1px solid var(--line);flex-wrap:wrap;gap:6px">
+                <span class="xs muted">Цена 1 кр. (${courseCredits} кр. = ~${formatKzt(retakeInfo.fullCostKzt)}):</span>
+                <div class="row" style="gap:4px">
+                  ${[28000, 35000, 42000, 50000].map((p) => `
+                    <button type="button" class="chip${creditPrice === p ? ' active' : ''}" data-gr-price="${p}" style="min-height:25px;padding:0 8px;font-size:.71rem">${Math.round(p / 1000)}k ₸</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="xs muted">FX (Final 25–49%) — платная пересдача экзамена; F (&lt; 50% допуск или Final &lt; 25%) — полный летний Retake.</div>
             </div>
 
             <div class="row" style="gap:8px">
@@ -693,6 +728,16 @@ function renderCourseDetail(root, courseId, tabArg) {
       });
       updateTopGradesBadge();
       showToast('Оценки и схема сохранены!', 'success');
+    });
+    root.querySelectorAll('[data-gr-price]').forEach((b) => {
+      b.addEventListener('click', () => {
+        haptic('light');
+        setCreditPriceKzt(Number(b.dataset.grPrice));
+        paint();
+      });
+    });
+    root.querySelector('#gr-appeal-btn')?.addEventListener('click', () => {
+      if (courseAuditIssues[0]) openAppealEmailSheet(courseAuditIssues[0]);
     });
 
     root.querySelectorAll('[data-cd-toggle]').forEach((b) => {
