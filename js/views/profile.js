@@ -19,6 +19,7 @@ import { t } from '../i18n.js';
 import { esc, showToast, openSheet, renderHintBox } from '../ui.js';
 import { updateTopGradesBadge, openWrappedSheet } from '../widgets/grades-drawer.js';
 import { openLockScreenExportSheet } from './today.js';
+import { startOnboardingTour } from '../tour.js';
 import { haptic } from '../telegram.js';
 
 const CAMPUS_LINKS = [
@@ -86,6 +87,7 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
         <h1>${esc(t('profile.title'))}</h1>
       </div>
       <div class="row" style="gap:7px">
+        <button type="button" class="btn btn-xs btn-soft" id="pr-tour" title="Повторить краткий гид">${icon('compass', 13)} Гид</button>
         <button type="button" class="btn btn-xs btn-ai" id="pr-wrapped">${icon('sparkles', 13)} Wrapped</button>
         <button type="button" class="btn btn-xs btn-soft" id="pr-theme">
           ${icon(getTheme?.() === 'obsidian' ? 'sun' : 'moon', 14)} ${getTheme?.() === 'obsidian' ? 'Spatial' : 'Obsidian'}
@@ -231,6 +233,7 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
   </div>`;
 
   root.querySelector('#pr-theme')?.addEventListener('click', () => { onToggleTheme?.(); renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleTheme, getTheme }); });
+  root.querySelector('#pr-tour')?.addEventListener('click', () => { location.hash = '#today'; setTimeout(() => startOnboardingTour({ force: true }), 200); });
   root.querySelector('#pr-wrapped')?.addEventListener('click', () => openWrappedSheet());
   root.querySelector('#pr-signin')?.addEventListener('click', () => onOpenAuthGate?.());
   root.querySelector('#pr-reset-local')?.addEventListener('click', () => {

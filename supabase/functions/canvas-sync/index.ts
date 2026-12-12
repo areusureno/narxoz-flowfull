@@ -71,9 +71,9 @@ function stripHtml(html?: string | null): string {
 
 function classifyGroup(name: string, weight: number): 'rk1' | 'rk2' | 'exam' | 'other' {
   const s = String(name || '').toLowerCase();
-  if (/вск[\s_-]*1|саб[\s_-]*1|midterm[\s_-]*1|рк[\s_-]*1/.test(s)) return 'rk1';
-  if (/вск[\s_-]*2|саб[\s_-]*2|midterm[\s_-]*2|рк[\s_-]*2/.test(s)) return 'rk2';
-  if (/емтихан|экзамен|final|қорытынды/.test(s) || weight === 40) return 'exam';
+  if (/вск[\s_-]*1|саб[\s_-]*1|аб[\s_-]*1|рк[\s_-]*1|аралық[\s_-]*бақылау[\s_-]*1|1[\s-]*(?:ші|й)?\s*аралық|midterm[\s_-]*(?:1|i\b)|mt[\s_-]*1|рубеж(?:ный|ка)?[\s_-]*1/.test(s)) return 'rk1';
+  if (/вск[\s_-]*2|саб[\s_-]*2|аб[\s_-]*2|рк[\s_-]*2|аралық[\s_-]*бақылау[\s_-]*2|2[\s-]*(?:ші|й)?\s*аралық|midterm[\s_-]*(?:2|ii\b)|mt[\s_-]*2|рубеж(?:ный|ка)?[\s_-]*2/.test(s)) return 'rk2';
+  if (/емтихан|экзамен|final|қорытынды|итогов|exam/.test(s) || weight === 40) return 'exam';
   return 'other';
 }
 
@@ -184,9 +184,18 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
     ),
   ]);
 
-  const activeCourses = (Array.isArray(rawCourses) ? rawCourses : []).filter(
-    (c: Record<string, unknown>) => c && c.id && c.name && !c.access_restricted_by_date
+  const validCourses = (Array.isArray(rawCourses) ? rawCourses : []).filter(
+    (c: Record<string, unknown>) => c && c.id && c.name && !c.access_restricted_by_date && c.workflow_state !== 'completed'
   );
+  const nowMs = Date.now();
+  const currentTermCourses = validCourses.filter((c: Record<string, unknown>) => {
+    const term = c.term as Record<string, unknown> | undefined;
+    const endAt = String(term?.end_at || c.end_at || '');
+    if (!endAt) return true;
+    const ms = Date.parse(endAt);
+    return Number.isNaN(ms) || ms > nowMs - 30 * 86400000;
+  });
+  const activeCourses = currentTermCourses.length ? currentTermCourses : validCourses;
 
   const courses: Array<Record<string, unknown>> = [];
   const gradesByCourse: Record<string, Record<string, unknown>> = {};

@@ -7,11 +7,11 @@ const TOUR_KEY = 'nf4_tour_v1_done';
 
 const STEPS = [
   {
-    selector: '#top-grades-btn',
-    fallback: '#today-live-card',
+    selector: '#td-onb-canvas',
+    fallback: '#top-grades-btn',
     icon: 'award',
-    title: 'Мои оценки и Спасатель стипендии',
-    text: 'Сверху справа всегда доступна шторка «Оценки» — живой % по каждому курсу (2 РК, 1 РК или суммативно), прогноз GPA и точный минимум на Final для 70%.',
+    title: 'Подключение Canvas / DU и Оценки',
+    text: 'Подключи Canvas и DU за 30 секунд — и все твои курсы, дедлайны и живой GPA с «Спасателем стипендии» появятся сами (сверху справа всегда открывается шторка «Оценки»).',
   },
   {
     selector: '[data-nav="learn"]',

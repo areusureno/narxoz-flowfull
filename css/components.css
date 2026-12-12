@@ -1110,7 +1110,7 @@
 
 @media (max-width: 640px) {
   .seg { display: grid; grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-  .seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg.two, .seg.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .seg button { min-height: 38px; padding: 4px 8px; font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
@@ -1150,3 +1150,21 @@
   transition: width .35s ease;
 }
 .poll-opt > span { position: relative; z-index: 1; }
+
+/* ── Narxoz Flow 4.3: Офлайн-индикатор и кнопка копирования ответа AI ── */
+.offline-pill {
+  position: fixed; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 12px);
+  left: 50%; transform: translateX(-50%); z-index: 80;
+  padding: 7px 14px; border-radius: 999px; max-width: 92vw;
+  background: var(--amber); color: #111; font-size: .76rem; font-weight: 800;
+  box-shadow: var(--shadow-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@media (min-width: 960px) { .offline-pill { bottom: 18px; } }
+.ai-copy-reply {
+  display: inline-flex; align-items: center; gap: 4px;
+  margin-top: 7px; padding: 3px 8px; border-radius: 7px;
+  font-size: .7rem; font-weight: 700; color: var(--ink-3);
+  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
+  transition: color .14s ease, border-color .14s ease;
+}
+.ai-copy-reply:hover { color: var(--ink); border-color: var(--line-strong); }

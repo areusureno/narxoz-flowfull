@@ -58,9 +58,9 @@ function stripHtml(html) {
 
 function classifyGroup(name, weight) {
   const s = String(name || '').toLowerCase();
-  if (/вск[\s_-]*1|саб[\s_-]*1|midterm[\s_-]*1|рк[\s_-]*1/.test(s)) return 'rk1';
-  if (/вск[\s_-]*2|саб[\s_-]*2|midterm[\s_-]*2|рк[\s_-]*2/.test(s)) return 'rk2';
-  if (/емтихан|экзамен|final|қорытынды/.test(s) || weight === 40) return 'exam';
+  if (/вск[\s_-]*1|саб[\s_-]*1|аб[\s_-]*1|рк[\s_-]*1|аралық[\s_-]*бақылау[\s_-]*1|1[\s-]*(?:ші|й)?\s*аралық|midterm[\s_-]*(?:1|i\b)|mt[\s_-]*1|рубеж(?:ный|ка)?[\s_-]*1/.test(s)) return 'rk1';
+  if (/вск[\s_-]*2|саб[\s_-]*2|аб[\s_-]*2|рк[\s_-]*2|аралық[\s_-]*бақылау[\s_-]*2|2[\s-]*(?:ші|й)?\s*аралық|midterm[\s_-]*(?:2|ii\b)|mt[\s_-]*2|рубеж(?:ный|ка)?[\s_-]*2/.test(s)) return 'rk2';
+  if (/емтихан|экзамен|final|қорытынды|итогов|exam/.test(s) || weight === 40) return 'exam';
   return 'other';
 }
 
@@ -98,9 +98,18 @@ async function syncCanvasViaApi(baseUrl, token) {
     canvasGet(baseUrl, token, 'courses?enrollment_state=active&include[]=total_scores&include[]=term&include[]=teachers&per_page=30'),
   ]);
 
-  const activeCourses = (Array.isArray(rawCourses) ? rawCourses : []).filter(
-    (c) => c && c.id && c.name && !c.access_restricted_by_date
+  const validCourses = (Array.isArray(rawCourses) ? rawCourses : []).filter(
+    (c) => c && c.id && c.name && !c.access_restricted_by_date && c.workflow_state !== 'completed'
   );
+  // Для 2–4 курсов отсеиваем старые уже закончившиеся семестры (> 30 дней назад), если есть актуальные курсы
+  const nowMs = Date.now();
+  const currentTermCourses = validCourses.filter((c) => {
+    const endAt = c.term?.end_at || c.end_at;
+    if (!endAt) return true;
+    const ms = Date.parse(endAt);
+    return Number.isNaN(ms) || ms > nowMs - 30 * 86400000;
+  });
+  const activeCourses = currentTermCourses.length ? currentTermCourses : validCourses;
 
   const courses = [];
   const gradesByCourse = {};

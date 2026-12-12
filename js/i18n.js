@@ -61,6 +61,12 @@ const DICT = {
     'poll.title': 'Пульс Нархоза',
     'poll.votes': '{n} гол.',
     'poll.lockBtn': '🍏 На экран блокировки (.ics)',
+    'onb.badge': '🚀 Быстрый старт · 2 шага',
+    'onb.title': 'Подключи свой Narxoz — и всё заполнится само',
+    'onb.sub': 'Подходит для любой специальности и курса (IT, Финансы, Экономика, Право, Маркетинг, Менеджмент). Пока данные пустые — синхронизируй Canvas и DU за 30 секунд:',
+    'onb.btnCanvas': '1. Подключить Canvas LMS',
+    'onb.btnDu': '2. Синхронизировать DU',
+    'onb.btnManual': 'Добавить курс вручную',
 
     // Кнопка «Мои оценки» (шторка Canvas + GPA + Спасатель стипендии)
     'grades.title': 'Мои оценки и GPA',
@@ -236,6 +242,12 @@ const DICT = {
     'poll.title': 'Нархоз пульсі',
     'poll.votes': '{n} дауыс',
     'poll.lockBtn': '🍏 Бұғаттау экранына (.ics)',
+    'onb.badge': '🚀 Жылдам старт · 2 қадам',
+    'onb.title': 'Өз Narxoz-ыңды қос — бәрі өзі толады',
+    'onb.sub': 'Барлық мамандықтар мен курстарға арналған (IT, Қаржы, Экономика, Құқық, Маркетинг, Менеджмент). 30 секундта Canvas пен DU-ды синхронда:',
+    'onb.btnCanvas': '1. Canvas LMS қосу',
+    'onb.btnDu': '2. DU синхрондау',
+    'onb.btnManual': 'Курсты қолмен қосу',
 
     'grades.title': 'Менің бағаларым және GPA',
     'grades.sub': 'Пайыздар әр курстың бағалау жүйесіне (2 РК, 1 РК немесе жиынтық) сай автоматты есептеледі.',
@@ -404,6 +416,12 @@ const DICT = {
     'poll.title': 'Narxoz Pulse',
     'poll.votes': '{n} votes',
     'poll.lockBtn': '🍏 Lock Screen (.ics)',
+    'onb.badge': '🚀 Quick Start · 2 Steps',
+    'onb.title': 'Connect your Narxoz — everything fills in automatically',
+    'onb.sub': 'Built for every Narxoz major & year (IT, Finance, Economics, Law, Marketing, Management). Sync Canvas & DU in 30 seconds:',
+    'onb.btnCanvas': '1. Connect Canvas LMS',
+    'onb.btnDu': '2. Sync AIS DU',
+    'onb.btnManual': 'Add course manually',
 
     'grades.title': 'My Grades & GPA',
     'grades.sub': 'Percentages are auto-calculated using each course’s grading rules (2 midterms, 1 midterm, or summative).',

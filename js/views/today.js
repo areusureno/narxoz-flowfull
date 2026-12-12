@@ -265,7 +265,7 @@ function buildLiveCardHtml(st) {
         ${st.kind === 'live' ? '<i class="live-dot"></i>' : icon('check', 13)}
         <span>${esc(st.pill)}</span>
       </span>
-      <span class="mono xs" style="opacity:.82">Narxoz 4.2</span>
+      <span class="mono xs" style="opacity:.82">Narxoz 4.3</span>
     </div>
     <h2 style="margin-top:12px;font-size:1.38rem;line-height:1.18">${esc(st.title)}</h2>
     <p class="sm" style="margin-top:5px;opacity:.88">${esc(st.sub)}</p>
@@ -481,15 +481,15 @@ export function renderToday(root) {
         <section class="card stack-sm" style="border-color:var(--crimson-border);background:linear-gradient(135deg,var(--crimson-soft),var(--surface))">
           <div class="row-between" style="flex-wrap:wrap;gap:8px">
             <div>
-              <span class="badge badge-crimson">🚀 Быстрый старт · 2 шага</span>
-              <h2 style="margin-top:6px;font-size:1.15rem">Подключи свой Narxoz — и всё заполнится само</h2>
-              <p class="xs muted" style="margin-top:4px">Подходит для любой специальности и курса (IT, Финансы, Экономика, Право, Маркетинг, Менеджмент). Пока данные пустые — синхронизируй Canvas и DU за 30 секунд:</p>
+              <span class="badge badge-crimson">${esc(t('onb.badge'))}</span>
+              <h2 style="margin-top:6px;font-size:1.15rem">${esc(t('onb.title'))}</h2>
+              <p class="xs muted" style="margin-top:4px">${esc(t('onb.sub'))}</p>
             </div>
           </div>
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-sm btn-primary" id="td-onb-canvas">${icon('link', 14)} 1. Подключить Canvas LMS</button>
-            <button type="button" class="btn btn-sm btn-soft" id="td-onb-du">${icon('zap', 14)} 2. Синхронизировать DU</button>
-            <a class="btn btn-sm btn-ghost" href="#learn">${icon('plus', 14)} Добавить курс вручную</a>
+            <button type="button" class="btn btn-sm btn-primary" id="td-onb-canvas">${icon('link', 14)} ${esc(t('onb.btnCanvas'))}</button>
+            <button type="button" class="btn btn-sm btn-soft" id="td-onb-du">${icon('zap', 14)} ${esc(t('onb.btnDu'))}</button>
+            <a class="btn btn-sm btn-ghost" href="#learn">${icon('plus', 14)} ${esc(t('onb.btnManual'))}</a>
           </div>
         </section>
       ` : ''}

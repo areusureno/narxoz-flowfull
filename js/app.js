@@ -15,7 +15,7 @@ import { applyStaticTranslations, cycleLang } from './i18n.js';
 import { initTelegram, syncTelegramTheme, setTelegramBackButton, haptic } from './telegram.js';
 import { initialsOf, showToast, celebrateConfetti } from './ui.js';
 import { openGradesDrawer, updateTopGradesBadge } from './widgets/grades-drawer.js';
-import { renderFabDock, openFloatingFocus } from './widgets/fab-dock.js';
+import { renderFabDock, openFloatingFocus, toggleFloatingAI, closeFabPanels } from './widgets/fab-dock.js';
 import { maybeStartTourOnFirstVisit } from './tour.js';
 
 const appEl = document.getElementById('app');
@@ -265,7 +265,38 @@ setInterval(() => {
   }
 })();
 
-// Service Worker (на localhost чистим старый SW, на проде регистрируем)
+// Глобальные горячие клавиши (⌘K / Ctrl+K -> AI-Агент, Esc -> закрыть плавающие панели)
+window.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    haptic('light');
+    toggleFloatingAI();
+  } else if (e.key === 'Escape') {
+    closeFabPanels();
+  }
+});
+
+// Индикатор офлайн-режима (для аудиторий и цокольных этажей без связи)
+function updateOfflineBanner() {
+  let el = document.getElementById('nf-offline-pill');
+  if (!navigator.onLine) {
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'nf-offline-pill';
+      el.className = 'offline-pill';
+      el.textContent = '📡 Офлайн-режим · расписание, оценки и конспекты доступны';
+      document.body.appendChild(el);
+    }
+  } else if (el) {
+    el.remove();
+    showToast('🟢 Связь восстановлена', 'success');
+  }
+}
+window.addEventListener('offline', updateOfflineBanner);
+window.addEventListener('online', updateOfflineBanner);
+updateOfflineBanner();
+
+// Service Worker (на localhost чистим старый SW, на проде регистрируем + уведомляем об обновлении)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -275,6 +306,16 @@ if ('serviceWorker' in navigator) {
         .catch(() => {});
       return;
     }
-    navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+    navigator.serviceWorker.register('./service-worker.js').then((reg) => {
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            showToast('✨ Доступна новая версия Narxoz Flow — обнови страницу!', 'success');
+          }
+        });
+      });
+    }).catch(() => {});
   });
 }

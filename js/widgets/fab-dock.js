@@ -144,6 +144,29 @@ export function openFloatingFocus() {
   renderFabDock();
 }
 
+export function toggleFloatingAI() {
+  activePanel = activePanel === 'ai' ? null : 'ai';
+  aiViewMode = 'chat';
+  renderFabDock();
+  if (activePanel === 'ai') {
+    setTimeout(() => document.getElementById('ai-float-input')?.focus(), 40);
+  }
+}
+
+export function closeFabPanels() {
+  if (!activePanel) return false;
+  activePanel = null;
+  renderFabDock();
+  return true;
+}
+
+function formatBotReplyHtml(text) {
+  return esc(String(text || ''))
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`\n]+)`/g, '<code style="background:rgba(255,255,255,.08);padding:1px 5px;border-radius:5px">$1</code>')
+    .replace(/\n/g, '<br>');
+}
+
 export function openFloatingAI(prefillQuestion = '') {
   activePanel = 'ai';
   aiViewMode = 'chat';
@@ -313,13 +336,17 @@ function renderFloatingAiPanel() {
             ${[
               '🔥 Что у меня горит по ДЗ?',
               '📊 Как спасти стипендию?',
-              '✉️ Напиши вежливое письмо преподу',
+              '✉️ Письмо преподу (болезнь / перенос)',
+              '📄 Заявление в ЦОО / апелляция',
               '💻 Помоги разобрать задачу / код',
             ].map((q) => `<button type="button" class="chip" data-ai-quick="${esc(q)}" style="min-height:30px;font-size:.76rem">${esc(q)}</button>`).join('')}
             <button type="button" class="chip" id="ai-polish-open" style="min-height:30px;font-size:.76rem">✍️ Проверить эссе / APA</button>
           </div>
-        ` : chat.messages.map((m) => `
-          <div class="ai-bubble ${m.role === 'user' ? 'user' : 'bot'}">${esc(m.text)}</div>
+        ` : chat.messages.map((m, idx) => `
+          <div class="ai-bubble ${m.role === 'user' ? 'user' : 'bot'}">
+            <div>${m.role === 'user' ? esc(m.text).replace(/\n/g, '<br>') : formatBotReplyHtml(m.text)}</div>
+            ${m.role !== 'user' ? `<button type="button" class="ai-copy-reply" data-copy-reply="${idx}" title="Скопировать ответ">${icon('copy', 12)} Копировать</button>` : ''}
+          </div>
           ${Array.isArray(m.followups) && m.followups.length ? `
             <div class="row" style="flex-wrap:wrap;gap:5px">
               ${m.followups.map((f) => `<button type="button" class="chip" data-ai-quick="${esc(f)}" style="min-height:26px;font-size:.73rem">${esc(f)}</button>`).join('')}
@@ -341,6 +368,18 @@ function renderFloatingAiPanel() {
   if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
 
   panel.querySelector('#ai-close-btn')?.addEventListener('click', () => { activePanel = null; renderFabDock(); });
+  panel.querySelectorAll('[data-copy-reply]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const m = chat.messages[Number(btn.dataset.copyReply)];
+      if (!m?.text) return;
+      try {
+        await navigator.clipboard.writeText(m.text);
+        showToast('Ответ скопирован!', 'success');
+      } catch {
+        showToast('Не удалось скопировать', 'error');
+      }
+    });
+  });
   panel.querySelector('#ai-hist-btn')?.addEventListener('click', () => {
     aiViewMode = aiViewMode === 'history' ? 'chat' : 'history';
     renderFabDock();

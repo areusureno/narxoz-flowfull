@@ -9,7 +9,7 @@ import {
 } from '../db.js';
 import { matchCourseByCodeOrName } from '../courses.js';
 import { formatRelativeSync } from './canvas.js';
-import { parseDuGradesScreenshotAI } from '../ai.js';
+import { parseDuGradesScreenshotAI, parseScheduleScreenshotAI } from '../ai.js';
 import { icon } from '../icons.js';
 import { esc, showToast, openSheet, closeSheet, celebrateConfetti } from '../ui.js';
 import { haptic } from '../telegram.js';
@@ -314,9 +314,11 @@ export function initDuExtensionBridge(onSynced) {
   });
 }
 
-// ── Интерактивная шторка подключения du.narxoz.kz (Safari / Chrome / AI-скан / JSON) ──
+// ── Интерактивная шторка подключения du.narxoz.kz (автовыбор iPhone AI-скан vs Mac Safari!) ──
 export function openDuConnectSheet(onSynced) {
-  let tab = 'safari'; // 'safari' | 'ai' | 'json' | 'chrome'
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '') || window.innerWidth < 768;
+  let tab = isMobile ? 'ai' : 'safari'; // 'safari' | 'ai' | 'json' | 'chrome'
+  let aiScanKind = 'schedule'; // 'schedule' | 'grades'
 
   const draw = () => {
     const connected = isDuConnected();
@@ -332,7 +334,7 @@ export function openDuConnectSheet(onSynced) {
               <span class="badge badge-green">${icon('check', 12)} AIS DU синхронизирован</span>
               <span class="xs muted">${esc(formatRelativeSync(meta.duLastSync))}</span>
             </div>
-            <p class="xs muted">ВСК-1: <strong>${sum.gradesCount || 0}</strong> · Посещаемость: <strong>${sum.attendanceCount || 0}</strong> · Расписание: <strong>${sum.scheduleCount || 0}</strong> пар</p>
+            <p class="xs muted">ВСК-1: <strong>${sum.gradesCount || 0}</strong> · Расписание: <strong>${sum.scheduleCount || 0}</strong> пар</p>
             <div class="row" style="gap:8px;margin-top:2px">
               <a href="https://du.narxoz.kz/academic-streams/my" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary" style="flex:1">${icon('externalLink', 14)} Открыть DU для синка</a>
               <button type="button" class="btn btn-sm btn-danger" id="du-disc-btn">${icon('trash', 14)} Сброс</button>
@@ -340,8 +342,8 @@ export function openDuConnectSheet(onSynced) {
           </div>` : ''}
 
         <div class="seg four">
+          <button type="button" class="${tab === 'ai' ? 'active' : ''}" data-dutab="ai">📱 Скриншот AI</button>
           <button type="button" class="${tab === 'safari' ? 'active' : ''}" data-dutab="safari">Safari / Mac</button>
-          <button type="button" class="${tab === 'ai' ? 'active' : ''}" data-dutab="ai">AI-скан</button>
           <button type="button" class="${tab === 'json' ? 'active' : ''}" data-dutab="json">JSON</button>
           <button type="button" class="${tab === 'chrome' ? 'active' : ''}" data-dutab="chrome">Chrome</button>
         </div>
@@ -372,7 +374,7 @@ export function openDuConnectSheet(onSynced) {
           <div class="auth-trust" style="margin-top:0">
             <span style="color:var(--green);flex:none">${icon('lock', 15)}</span>
             <span class="xs muted">
-              Работает прямо в Safari без расширений, без Xcode и без передачи пароля Microsoft — всё читается локально из твоей открытой вкладки DU.
+              Работает прямо в Safari без расширений и без передачи пароля Microsoft — всё читается локально из твоей открытой вкладки DU.
             </span>
           </div>
         ` : tab === 'chrome' ? `
@@ -389,18 +391,28 @@ export function openDuConnectSheet(onSynced) {
           </div>
         ` : tab === 'ai' ? `
           <form id="du-ai-form" class="stack-sm">
-            <p class="xs muted">Удобно с iPhone / Android: сделай скриншот экрана <strong>«Оценки (студент)»</strong> или <strong>«Посещаемость»</strong> в DU — Gemini сам вытащит ВСК-1 и проценты явки.</p>
+            <div class="seg two">
+              <button type="button" class="${aiScanKind === 'schedule' ? 'active' : ''}" data-aiscan="schedule">📅 Скрин расписания</button>
+              <button type="button" class="${aiScanKind === 'grades' ? 'active' : ''}" data-aiscan="grades">📊 Скрин оценок ВСК</button>
+            </div>
+            <p class="xs muted">
+              ${aiScanKind === 'schedule'
+                ? 'Удобно с iPhone / Android: сделай скриншот своего <strong>Расписания</strong> в du.narxoz.kz — Gemini сам распознает все пары, время, аудитории и создаст курсы!'
+                : 'Удобно с iPhone / Android: сделай скриншот экрана <strong>«Оценки (студент)»</strong> в du.narxoz.kz — Gemini сам вытащит ВСК-1 и ВСК-2 по каждому курсу!'}
+            </p>
             <div class="field">
               <label for="du-ai-file">Скриншот из du.narxoz.kz (PNG / JPG)</label>
               <input class="input" type="file" id="du-ai-file" accept="image/*" required>
             </div>
             <p id="du-ai-err" class="xs auth-err" hidden></p>
-            <button type="submit" class="btn btn-ai btn-full" id="du-ai-go">${icon('sparkles', 15)} Распознать ВСК и посещаемость</button>
+            <button type="submit" class="btn btn-ai btn-full" id="du-ai-go">
+              ${icon('sparkles', 15)} ${aiScanKind === 'schedule' ? 'Распознать расписание пар' : 'Распознать оценки ВСК'}
+            </button>
           </form>
         ` : `
           <form id="du-json-form" class="stack-sm">
             <p class="xs muted">Вставь JSON, скопированный из закладки Safari или Chrome-расширения:</p>
-            <textarea class="textarea mono small" id="du-json-in" style="min-height:120px" placeholder='{"courses":[...],"grades":[...],"attendance":[...]}' required></textarea>
+            <textarea class="textarea mono small" id="du-json-in" style="min-height:120px" placeholder='{"courses":[...],"grades":[...],"schedule":[...]}' required></textarea>
             <p id="du-json-err" class="xs auth-err" hidden></p>
             <button type="submit" class="btn btn-primary btn-full">${icon('check', 15)} Применить данные DU</button>
           </form>
@@ -409,6 +421,9 @@ export function openDuConnectSheet(onSynced) {
     `, (sh) => {
       sh.querySelectorAll('[data-dutab]').forEach((b) =>
         b.addEventListener('click', () => { haptic('selection'); tab = b.dataset.dutab; draw(); })
+      );
+      sh.querySelectorAll('[data-aiscan]').forEach((b) =>
+        b.addEventListener('click', () => { haptic('selection'); aiScanKind = b.dataset.aiscan; draw(); })
       );
 
       sh.querySelector('#du-bm-drag')?.addEventListener('click', (e) => {
@@ -440,19 +455,36 @@ export function openDuConnectSheet(onSynced) {
         if (!file) return;
         errEl.hidden = true;
         btn.disabled = true;
-        btn.textContent = 'Gemini разбирает скриншот DU…';
+        btn.textContent = aiScanKind === 'schedule' ? 'Gemini распознаёт расписание…' : 'Gemini распознаёт оценки ВСК…';
         try {
-          const parsed = await parseDuGradesScreenshotAI(file);
-          const sum = applyDuSyncPayload(parsed, { syncSchedule: false });
-          closeSheet();
-          celebrateConfetti();
-          showToast(`Распознано из DU: ВСК (${sum.gradesCount}) · Явка (${sum.attendanceCount})!`, 'success');
-          onSynced?.();
+          if (aiScanKind === 'schedule') {
+            const lessons = await parseScheduleScreenshotAI(file);
+            if (!Array.isArray(lessons) || !lessons.length) throw new Error('Не удалось найти пары на скриншоте — сделай более чёткий кадр расписания');
+            replacePersonalSchedule(lessons);
+            db.personal.syncMeta = {
+              ...(db.personal.syncMeta || {}),
+              duConnected: true,
+              duLastSync: Date.now(),
+              duSummary: { ...(db.personal.syncMeta?.duSummary || {}), scheduleCount: lessons.length },
+            };
+            commitPersonalState();
+            closeSheet();
+            celebrateConfetti();
+            showToast(`Распознано и сохранено пар: ${lessons.length}!`, 'success');
+            onSynced?.();
+          } else {
+            const parsed = await parseDuGradesScreenshotAI(file);
+            const sum = applyDuSyncPayload(parsed, { syncSchedule: false });
+            closeSheet();
+            celebrateConfetti();
+            showToast(`Распознано из DU: оценок ВСК — ${sum.gradesCount}!`, 'success');
+            onSynced?.();
+          }
         } catch (err) {
           btn.disabled = false;
-          btn.innerHTML = `${icon('sparkles', 15)} Распознать ВСК и посещаемость`;
+          btn.innerHTML = `${icon('sparkles', 15)} ${aiScanKind === 'schedule' ? 'Распознать расписание пар' : 'Распознать оценки ВСК'}`;
           errEl.textContent = err.message === 'NO_AI_KEY'
-            ? 'Добавь ключ Google AI Studio в Профиль → Gemini AI (или задеплой ai-study).'
+            ? 'Добавь ключ Google AI Studio в Профиль → Ключи ускорения.'
             : err.message;
           errEl.hidden = false;
         }
