@@ -170,7 +170,7 @@ export function renderFabDock() {
       ${icon('timer', 18)}
       <span class="mono xs" id="fab-focus-label" ${focusState.running ? '' : 'hidden'}>${fmtClock(focusState.secLeft)}</span>
     </button>
-    <button type="button" class="fab-btn fab-ai" id="fab-ai-btn" aria-label="${esc(t('ai.title'))}">
+    <button type="button" class="fab-btn fab-ai" id="fab-ai-btn" aria-label="${esc(t('ai.title'))}" aria-expanded="${activePanel === 'ai'}">
       ${icon('sparkles', 18)}
       <span>AI</span>
     </button>
@@ -205,7 +205,7 @@ function renderMiniFocusPopover() {
       </div>
       <div class="row" style="gap:6px">
         <span class="badge badge-soft mono">🔥 ${getFocusStreak()}д</span>
-        <button type="button" class="btn btn-xs btn-ghost" id="mf-close">${icon('x', 15)}</button>
+        <button type="button" class="btn btn-xs btn-ghost" id="mf-close" aria-label="Закрыть" title="Закрыть">${icon('x', 15)}</button>
       </div>
     </div>
 
@@ -285,7 +285,7 @@ function renderFloatingAiPanel() {
       <div class="row" style="gap:4px;flex:none">
         <button type="button" class="btn btn-xs ${aiViewMode === 'history' ? 'btn-primary' : 'btn-soft'}" id="ai-hist-btn" title="${esc(t('ai.history'))}">${icon('history', 14)}</button>
         <button type="button" class="btn btn-xs btn-soft" id="ai-new-btn" title="${esc(t('ai.newChat'))}">${icon('plus', 14)}</button>
-        <button type="button" class="btn btn-xs btn-ghost" id="ai-close-btn">${icon('x', 15)}</button>
+        <button type="button" class="btn btn-xs btn-ghost" id="ai-close-btn" aria-label="Закрыть" title="Закрыть">${icon('x', 15)}</button>
       </div>
     </div>
 

@@ -1,4 +1,4 @@
-// Стартовый экран входа Narxoz Flow 3.0 (Auth Gate)
+// Стартовый экран входа Narxoz Flow 4.1 (Auth Gate)
 // - Вход/регистрация по эске студента (sXXXXXXXX -> @narxoz.kz) или Email + пароль, либо Google OAuth
 // - Поддерживает быстрый ввод вида sXXXXXXXX:пароль
 // - Всегда есть честная кнопка «Посмотреть без аккаунта» (гостевой просмотр)
@@ -247,7 +247,7 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
       }
 
       haptic('success');
-      showToast('Добро пожаловать в Narxoz Flow 3.0!', 'success');
+      showToast('Добро пожаловать в Narxoz Flow 4.1!', 'success');
       closeAuthGate();
       onSuccess?.();
     });

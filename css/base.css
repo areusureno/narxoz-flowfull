@@ -71,8 +71,8 @@ svg.ic { display: inline-block; flex: none; vertical-align: middle; }
   font-size: .71rem; font-weight: 650; color: var(--ink-3); margin-top: 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 145px;
 }
-@media (max-width: 440px) {
-  .brand-sub { display: none; }
+@media (max-width: 520px) {
+  .brand-text { display: none; }
 }
 .brand-tag {
   font-size: .66rem; font-weight: 800; padding: 3px 7px; border-radius: 999px;
@@ -158,9 +158,11 @@ svg.ic { display: inline-block; flex: none; vertical-align: middle; }
 .app-main {
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: 16px max(14px, env(safe-area-inset-left)) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 86px) max(14px, env(safe-area-inset-right));
+  min-width: 0;
+  overflow-x: clip;
+  padding: 16px max(14px, env(safe-area-inset-left)) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 96px) max(14px, env(safe-area-inset-right));
 }
-.view-in { animation: fadeUp .16s ease-out both; }
+.view-in { min-width: 0; max-width: 100%; animation: fadeUp .16s ease-out both; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* ── Нижняя панель (5 чистых вкладок, без blur-лагов) ── */

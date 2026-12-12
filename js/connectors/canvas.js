@@ -1,6 +1,6 @@
-// Коннектор Canvas LMS (canvas.narxoz.kz) -> Narxoz Flow 3.0
-// Работает через Supabase Edge Function `canvas-sync`:
-//   - Полный API-режим (Personal Access Token): курсы, ВСК-2 (30%), Экзамен (40%), ДЗ со статусами, отзывы, файлы/Notion
+// Коннектор Canvas LMS (canvas.narxoz.kz) -> Narxoz Flow 4.1
+// Работает через Vercel `/api/canvas-sync` и Supabase Edge Function `canvas-sync`:
+//   - Полный API-режим (Personal Access Token): курсы, ВСК-2 (30%), Экзамен (40%), ДЗ со статусами, отзывы, файлы
 //   - Лёгкий режим (.ics URL): автообновляемый Канал календаря без токена
 //   - Аккуратное слияние: НЕ затирает ВСК-1 из DU, личные задачи и 55 встроенных конспектов!
 import { CONFIG } from '../config.js';
@@ -62,8 +62,10 @@ async function callCanvasEdge(payload) {
   };
 
   let res = null;
-  // На localhost и Vercel сначала пробуем встроенный /api/canvas-sync, а на GitHub Pages — Supabase Edge Function
-  if (hasSameOriginProxy()) {
+  const hasExplicitCreds = Boolean(payload?.canvasToken || payload?.canvasIcsUrl);
+  // Локальный/Vercel прокси используем, когда переданы явные креды (или гость),
+  // а если пользователь залогинен на новом устройстве с облачным токеном — идём сразу в Supabase Edge Function!
+  if (hasSameOriginProxy() && (hasExplicitCreds || !isAuthenticated())) {
     try {
       const localRes = await tryEndpoint('/api/canvas-sync', false);
       if (localRes && localRes.status !== 404 && localRes.status !== 405) res = localRes;
@@ -307,6 +309,9 @@ export async function connectAndSyncCanvas({ token = '', icsUrl = '' } = {}) {
 
 export async function refreshCanvasSync() {
   const local = readLocalCreds();
+  if (!local.token && !local.icsUrl && !isAuthenticated()) {
+    throw new Error('Подключи токен Canvas в Профиле');
+  }
   return connectAndSyncCanvas({
     token: local.token || '',
     icsUrl: local.icsUrl || '',

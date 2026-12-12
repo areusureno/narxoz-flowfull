@@ -127,8 +127,8 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
           <label>Подпись в шапке</label>
           <input class="input" name="groupCode" value="${esc(db.profile.groupCode || '')}" placeholder="Narxoz University">
         </div>
-        <div class="field" style="justify-content:flex-end">
-          <button type="submit" class="btn btn-sm btn-primary" style="height:44px">${esc(t('profile.save'))}</button>
+        <div class="field" style="align-self:end;justify-content:flex-end">
+          <button type="submit" class="btn btn-sm btn-primary" style="height:44px;flex:none">${esc(t('profile.save'))}</button>
         </div>
       </form>
     </section>

@@ -1,5 +1,5 @@
 // Vercel Serverless Function: /api/canvas-sync
-// Позволяет деплоить Narxoz Flow 3.0 на Vercel с мгновенным живым синком canvas.narxoz.kz без настройки Supabase Edge Functions!
+// Позволяет деплоить Narxoz Flow 4.1 на Vercel с мгновенным живым синком canvas.narxoz.kz!
 const DEFAULT_CANVAS_BASE = 'https://canvas.narxoz.kz';
 const ALMATY_OFFSET_MS = 5 * 60 * 60 * 1000;
 

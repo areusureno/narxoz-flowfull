@@ -28,6 +28,14 @@ let filterCourse = 'ALL';
 let filterLang = 'ALL';
 let filterLevel = 'ALL';
 let activeStreamRoom = '';
+let regRenderSeq = 0;
+
+function mergeStreamMessages(localList, cloudList) {
+  const map = new Map();
+  for (const m of Array.isArray(localList) ? localList : []) if (m?.id) map.set(m.id, m);
+  for (const m of Array.isArray(cloudList) ? cloudList : []) if (m?.id) map.set(m.id, m);
+  return [...map.values()].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || ''))).slice(-80);
+}
 
 // Живой статус DU Up-Detector
 let duStatus = { status: 'checking', latencyMs: 0, checkedAt: 0, httpStatus: 0 };
@@ -280,89 +288,60 @@ function openCreateSwapSheet(allSections, onCreated) {
   });
 }
 
-export async function renderRegistration(root, tabArg = null, roomArg = null) {
+export async function renderRegistration(root, tabArg = null, roomArg = null, { skipCloud = false } = {}) {
   if (['builder', 'cheat', 'swap', 'chats'].includes(tabArg)) activeTab = tabArg;
   if (roomArg) activeStreamRoom = roomArg;
 
+  const seq = ++regRenderSeq;
   ensureDuDetectorRunning();
 
-  // Фоново подтягиваем облачные секции и заявки Swap из Supabase (если таблицы уже подняты)
-  const [cloudSecs, cloudSwaps] = await Promise.all([
-    sbRest('nf4_reg_sections?select=*&limit=200').catch(() => null),
-    activeTab === 'swap' ? sbRest('nf4_swap_posts?select=*&order=created_at.desc&limit=60').catch(() => null) : Promise.resolve(null),
-  ]);
+  const drawDom = () => {
+    if (seq !== regRenderSeq) return;
+    const allSections = getAllSections();
+    const hiddenSubjects = new Set(Array.isArray(db.personal.hiddenRegSubjects) ? db.personal.hiddenRegSubjects : []);
+    const uniqueCourses = Array.from(new Map(allSections.map((x) => [x.courseCode, x.name])).entries());
 
-  if (Array.isArray(cloudSecs) && cloudSecs.length) {
-    const normalized = cloudSecs.map((r) => ({
-      code: r.code,
-      courseCode: r.course_code,
-      name: r.name,
-      hours: r.hours,
-      teacher: r.teacher,
-      lang: r.lang,
-      level: r.level || '',
-      slots: Array.isArray(r.slots) ? r.slots : [],
-      seats: r.seats || '',
-      status: r.status || '',
-    }));
-    writeJson(LS_CUSTOM_SECS, normalized);
-  }
-  if (Array.isArray(cloudSwaps) && cloudSwaps.length) {
-    writeJson(LS_SWAPS, cloudSwaps);
-  }
+    const planCodes = Array.isArray(db.personal.regPlans?.[activePlan]) ? db.personal.regPlans[activePlan] : [];
+    const planSections = planCodes.map((c) => allSections.find((x) => x.code === c)).filter(Boolean);
+    const conflicts = findConflicts(planSections);
 
-  const allSections = getAllSections();
-  const hiddenSubjects = new Set(Array.isArray(db.personal.hiddenRegSubjects) ? db.personal.hiddenRegSubjects : []);
-  const uniqueCourses = Array.from(new Map(allSections.map((x) => [x.courseCode, x.name])).entries());
-
-  const planCodes = Array.isArray(db.personal.regPlans?.[activePlan]) ? db.personal.regPlans[activePlan] : [];
-  const planSections = planCodes.map((c) => allSections.find((x) => x.code === c)).filter(Boolean);
-  const conflicts = findConflicts(planSections);
-
-  // Доступные чаты потоков (название предмета + код потока, БЕЗ дублирования кода!)
-  const myCourses = getCourses();
-  const myRoomsMap = new Map();
-  for (const c of myCourses) {
-    const roomCode = c.code || c.id;
-    const human = resolveHumanCourseTitle(roomCode, c.name);
-    const label = human.short.toLowerCase() === roomCode.toLowerCase()
-      ? roomCode
-      : `${human.short} · ${roomCode}`;
-    myRoomsMap.set(roomCode, { code: roomCode, name: human.name, title: label, color: c.color });
-  }
-  for (const sec of planSections) {
-    if (!myRoomsMap.has(sec.code)) {
-      const human = resolveHumanCourseTitle(sec.code, sec.name);
-      myRoomsMap.set(sec.code, { code: sec.code, name: human.name, title: `${human.short} · ${sec.code}`, color: '#D41333' });
+    // Доступные чаты потоков (название предмета + код потока, БЕЗ дублирования кода!)
+    const myCourses = getCourses();
+    const myRoomsMap = new Map();
+    for (const c of myCourses) {
+      const roomCode = c.code || c.id;
+      const human = resolveHumanCourseTitle(roomCode, c.name);
+      const label = human.short.toLowerCase() === roomCode.toLowerCase()
+        ? roomCode
+        : `${human.short} · ${roomCode}`;
+      myRoomsMap.set(roomCode, { code: roomCode, name: human.name, title: label, color: c.color });
     }
-  }
-  const myRooms = [...myRoomsMap.values()];
-  if (!activeStreamRoom && myRooms.length) activeStreamRoom = myRooms[0].code;
-  const activeRoomObj = myRooms.find((r) => r.code === activeStreamRoom) || { code: activeStreamRoom, name: resolveHumanCourseTitle(activeStreamRoom).name };
-
-  // Загружаем сообщения активной комнаты чата потока
-  let chatMessages = [];
-  if (activeTab === 'chats' && activeStreamRoom) {
-    const cloudMsgs = await sbRest(`nf4_stream_messages?room_code=eq.${encodeURIComponent(activeStreamRoom)}&select=*&order=created_at.asc&limit=80`).catch(() => null);
-    const cache = readJson(LS_CHATS, {});
-    if (Array.isArray(cloudMsgs)) {
-      cache[activeStreamRoom] = cloudMsgs;
-      writeJson(LS_CHATS, cache);
+    for (const sec of planSections) {
+      if (!myRoomsMap.has(sec.code)) {
+        const human = resolveHumanCourseTitle(sec.code, sec.name);
+        myRoomsMap.set(sec.code, { code: sec.code, name: human.name, title: `${human.short} · ${sec.code}`, color: '#D41333' });
+      }
     }
-    chatMessages = Array.isArray(cache[activeStreamRoom]) ? cache[activeStreamRoom] : [];
-  }
+    const myRooms = [...myRoomsMap.values()];
+    if (!activeStreamRoom && myRooms.length) activeStreamRoom = myRooms[0].code;
+    const activeRoomObj = myRooms.find((r) => r.code === activeStreamRoom) || { code: activeStreamRoom, name: resolveHumanCourseTitle(activeStreamRoom).name };
 
-  const visibleSections = allSections.filter((sec) => {
-    if (hiddenSubjects.has(sec.courseCode)) return false;
-    if (filterCourse !== 'ALL' && sec.courseCode !== filterCourse) return false;
-    if (filterLang !== 'ALL' && sec.lang !== filterLang) return false;
-    if (filterLevel !== 'ALL' && (sec.level || '-') !== filterLevel) return false;
-    return true;
-  });
+    const chatCache = readJson(LS_CHATS, {});
+    const chatMessages = activeTab === 'chats' && activeStreamRoom && Array.isArray(chatCache[activeStreamRoom])
+      ? chatCache[activeStreamRoom]
+      : [];
 
-  const swaps = readJson(LS_SWAPS, []);
+    const visibleSections = allSections.filter((sec) => {
+      if (hiddenSubjects.has(sec.courseCode)) return false;
+      if (filterCourse !== 'ALL' && sec.courseCode !== filterCourse) return false;
+      if (filterLang !== 'ALL' && sec.lang !== filterLang) return false;
+      if (filterLevel !== 'ALL' && (sec.level || '-') !== filterLevel) return false;
+      return true;
+    });
 
-  root.innerHTML = `<div class="view-in stack">
+    const swaps = readJson(LS_SWAPS, []);
+
+    root.innerHTML = `<div class="view-in stack">
     <div class="row-between" style="flex-wrap:wrap;gap:10px">
       <div>
         <div class="eyebrow">${esc(t('reg.eyebrow'))}</div>
@@ -657,15 +636,26 @@ export async function renderRegistration(root, tabArg = null, roomArg = null) {
       const target = allSections.find((x) => x.code === code);
       if (!target) return;
       let next = [...planCodes];
+      const hadSameCourse = next.find((c) => c !== code && allSections.find((x) => x.code === c)?.courseCode === target.courseCode);
       if (next.includes(code)) {
         next = next.filter((c) => c !== code);
+        showToast(`Убран поток ${code}`);
       } else {
         // Заменяем предыдущий поток этого же предмета в данном плане
         next = next.filter((c) => allSections.find((x) => x.code === c)?.courseCode !== target.courseCode);
         next.push(code);
+        const nextSecs = next.map((c) => allSections.find((x) => x.code === c)).filter(Boolean);
+        const nextConf = findConflicts(nextSecs);
+        if (nextConf.has(code)) {
+          showToast(`⚠️ ${code} добавлен, но есть конфликт времени!`, 'error');
+        } else if (hadSameCourse) {
+          showToast(`🔄 Заменён поток ${hadSameCourse} → ${code}`, 'success');
+        } else {
+          showToast(`✓ ${code} добавлен в ${t(`reg.plan${activePlan}`)}`, 'success');
+        }
       }
       saveRegPlan(activePlan, next);
-      renderRegistration(root, 'builder');
+      renderRegistration(root, 'builder', null, { skipCloud: true });
     });
   });
 
@@ -690,42 +680,99 @@ export async function renderRegistration(root, tabArg = null, roomArg = null) {
   const scBox = root.querySelector('#sc-msgs');
   if (scBox) scBox.scrollTop = scBox.scrollHeight;
 
-  const sendStreamMsg = async (text) => {
-    const clean = String(text || '').trim();
-    if (!clean) return;
-    const msg = {
-      id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      room_code: activeStreamRoom,
-      author_name: getPublicAuthorTag(),
-      text: clean,
-      created_at: new Date().toISOString(),
+    const sendStreamMsg = async (text) => {
+      const clean = String(text || '').trim();
+      if (!clean || !activeStreamRoom) return;
+      const msg = {
+        id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        room_code: activeStreamRoom,
+        author_name: getPublicAuthorTag(),
+        text: clean,
+        created_at: new Date().toISOString(),
+      };
+      const cache = readJson(LS_CHATS, {});
+      if (!Array.isArray(cache[activeStreamRoom])) cache[activeStreamRoom] = [];
+      cache[activeStreamRoom].push(msg);
+      writeJson(LS_CHATS, cache);
+      renderRegistration(root, 'chats', activeStreamRoom, { skipCloud: true });
+
+      if (isAuthenticated()) {
+        await sbRest('nf4_stream_messages', {
+          method: 'POST',
+          body: { ...msg, user_id: db.session.user.id },
+        }).catch(() => {});
+      } else {
+        showToast('Сохранено локально · войди в аккаунт, чтобы видели однопоточники');
+      }
     };
-    const cache = readJson(LS_CHATS, {});
-    if (!Array.isArray(cache[activeStreamRoom])) cache[activeStreamRoom] = [];
-    cache[activeStreamRoom].push(msg);
-    writeJson(LS_CHATS, cache);
-    if (isAuthenticated()) {
-      await sbRest('nf4_stream_messages', {
-        method: 'POST',
-        body: { ...msg, user_id: db.session.user.id },
-      }).catch(() => {});
-    }
-    renderRegistration(root, 'chats', activeStreamRoom);
+
+    root.querySelectorAll('[data-sc-quick]').forEach((b) => {
+      b.addEventListener('click', () => {
+        haptic('light');
+        sendStreamMsg(b.dataset.scQuick);
+      });
+    });
+
+    root.querySelector('#sc-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = e.currentTarget.elements.text;
+      const text = String(input.value || '').trim();
+      if (!text) return;
+      input.value = '';
+      await sendStreamMsg(text);
+    });
   };
 
-  root.querySelectorAll('[data-sc-quick]').forEach((b) => {
-    b.addEventListener('click', () => {
-      haptic('light');
-      sendStreamMsg(b.dataset.scQuick);
-    });
-  });
+  // 1) Мгновенный рендер (0 мс) из кэша — вкладки никогда не зависают и не перекрывают друг друга!
+  drawDom();
 
-  root.querySelector('#sc-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = e.currentTarget.elements.text;
-    const text = String(input.value || '').trim();
-    if (!text) return;
-    input.value = '';
-    await sendStreamMsg(text);
-  });
+  // 2) Неблокирующая фоновая подгрузка из Supabase с защитой от гонок (seq === regRenderSeq)
+  if (!skipCloud) {
+    const reqTab = activeTab;
+    const reqRoom = activeStreamRoom;
+    Promise.all([
+      sbRest('nf4_reg_sections?select=*&limit=200').catch(() => null),
+      reqTab === 'swap' ? sbRest('nf4_swap_posts?select=*&order=created_at.desc&limit=60').catch(() => null) : Promise.resolve(null),
+      reqTab === 'chats' && reqRoom ? sbRest(`nf4_stream_messages?room_code=eq.${encodeURIComponent(reqRoom)}&select=*&order=created_at.asc&limit=80`).catch(() => null) : Promise.resolve(null),
+    ]).then(([cloudSecs, cloudSwaps, cloudMsgs]) => {
+      if (seq !== regRenderSeq) return;
+      let changed = false;
+      if (Array.isArray(cloudSecs) && cloudSecs.length) {
+        const normalized = cloudSecs.map((r) => ({
+          code: r.code,
+          courseCode: r.course_code,
+          name: r.name,
+          hours: r.hours,
+          teacher: r.teacher,
+          lang: r.lang,
+          level: r.level || '',
+          slots: Array.isArray(r.slots) ? r.slots : [],
+          seats: r.seats || '',
+          status: r.status || '',
+        }));
+        const prev = JSON.stringify(readJson(LS_CUSTOM_SECS, []));
+        if (JSON.stringify(normalized) !== prev) {
+          writeJson(LS_CUSTOM_SECS, normalized);
+          changed = true;
+        }
+      }
+      if (Array.isArray(cloudSwaps) && cloudSwaps.length) {
+        const mergedSwaps = mergeStreamMessages(readJson(LS_SWAPS, []), cloudSwaps).reverse();
+        if (JSON.stringify(mergedSwaps) !== JSON.stringify(readJson(LS_SWAPS, []))) {
+          writeJson(LS_SWAPS, mergedSwaps);
+          changed = true;
+        }
+      }
+      if (Array.isArray(cloudMsgs) && reqRoom) {
+        const cache = readJson(LS_CHATS, {});
+        const mergedMsgs = mergeStreamMessages(cache[reqRoom], cloudMsgs);
+        if (JSON.stringify(mergedMsgs) !== JSON.stringify(cache[reqRoom] || [])) {
+          cache[reqRoom] = mergedMsgs;
+          writeJson(LS_CHATS, cache);
+          changed = true;
+        }
+      }
+      if (changed && seq === regRenderSeq) drawDom();
+    }).catch(() => {});
+  }
 }

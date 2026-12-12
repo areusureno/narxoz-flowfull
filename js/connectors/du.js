@@ -1,4 +1,4 @@
-// Коннектор AIS DU (du.narxoz.kz) -> Narxoz Flow 3.0 (Эпизод 3)
+// Коннектор AIS DU (du.narxoz.kz) -> Narxoz Flow 4.1
 // Работает БЕЗ передачи пароля Microsoft:
 //   1) 1-клик Chrome-расширение `du-sync-extension/` (забирает данные из уже открытой вкладки DU)
 //   2) AI-скан скриншота ведомости ВСК / посещаемости с телефона (Gemini Vision)

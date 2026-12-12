@@ -196,7 +196,12 @@ function dayLabel(d) {
 }
 
 function computeBurnoutWeek(schedule, openTasks, exams) {
-  const dayNames = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+  const lang = getLang();
+  const dayNames = lang === 'kz'
+    ? ['Жс', 'Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб']
+    : lang === 'en'
+      ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+      : ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const out = [];
@@ -213,7 +218,7 @@ function computeBurnoutWeek(schedule, openTasks, exams) {
     out.push({
       iso,
       dow,
-      label: i === 0 ? 'Сег' : dayNames[dow],
+      label: i === 0 ? t('burnout.today') : dayNames[dow],
       dayNum: dt.getDate(),
       classes,
       dueHw,
@@ -359,9 +364,9 @@ function renderPollCardHtml(poll) {
   const hasVoted = poll.myVote >= 0;
   return `
     <div class="row-between" style="flex-wrap:wrap;gap:6px">
-      <h3 class="row" style="gap:6px">${icon('flame', 16)} Пульс Нархоза</h3>
+      <h3 class="row" style="gap:6px">${icon('flame', 16)} ${esc(t('poll.title'))}</h3>
       <div class="row" style="gap:6px">
-        <span class="xs muted mono">${total} гол.</span>
+        <span class="xs muted mono">${esc(t('poll.votes', { n: total }))}</span>
         ${isAdmin() ? `<button type="button" class="btn btn-xs btn-ghost" id="td-new-poll" title="Новый опрос дня">${icon('plus', 13)}</button>` : ''}
       </div>
     </div>
@@ -379,7 +384,7 @@ function renderPollCardHtml(poll) {
       }).join('')}
     </div>
     <div class="row-between" style="padding-top:8px;border-top:1px solid var(--line);flex-wrap:wrap;gap:6px">
-      <button type="button" class="btn btn-xs btn-soft" id="td-lockscreen-btn">🍏 На экран блокировки (.ics)</button>
+      <button type="button" class="btn btn-xs btn-soft" id="td-lockscreen-btn">${esc(t('poll.lockBtn'))}</button>
       <a class="badge badge-soft mono" href="#reg" id="td-du-badge" style="white-space:nowrap">
         <span class="du-dot ${esc(duBadgeState.dot)}" id="td-du-dot" style="width:7px;height:7px"></span>
         <span id="td-du-txt">${esc(duBadgeState.txt)}</span>
@@ -424,11 +429,18 @@ export function renderToday(root) {
   let activePoll = readCachedPoll();
 
   const renderPage = () => {
+    const peakDetail = burnout.peak
+      ? [
+          burnout.peak.dueHw ? `${burnout.peak.dueHw} ${t('burnout.hw')}` : '',
+          burnout.peak.dueEx ? t('burnout.exam') : '',
+          burnout.peak.classes ? `${burnout.peak.classes} ${t('burnout.cls')}` : '',
+        ].filter(Boolean).join(' + ')
+      : '';
     const peakTxt = burnout.peak && burnout.peak.load >= 5
-      ? `🔴 Пик нагрузки: ${burnout.peak.label} (${burnout.peak.dueHw ? `${burnout.peak.dueHw} ДЗ` : ''}${burnout.peak.dueEx ? ` + Экзамен` : ''}${burnout.peak.classes ? ` · ${burnout.peak.classes} пар` : ''}) — начни заранее!`
+      ? t('burnout.peakHigh', { day: burnout.peak.label, detail: peakDetail })
       : burnout.peak && burnout.peak.load >= 2
-        ? `🟡 Средняя неделя · плотнее всего в ${burnout.peak.label}`
-        : `🟢 Неделя спокойная — идеальное время закрыть долги`;
+        ? t('burnout.peakMid', { day: burnout.peak.label })
+        : t('burnout.peakCalm');
 
     root.innerHTML = `<div class="view-in stack">
       <!-- Шапка недели -->
@@ -450,7 +462,7 @@ export function renderToday(root) {
       <div class="kpi-strip">
         <button type="button" class="kpi-tile" id="kpi-hot-btn">
           ${renderRingSVG({ pct: Math.min(100, hotTasks.length * 20), size: 46, stroke: 4.5, color: hotTasks.length ? 'var(--crimson)' : 'var(--green)', label: String(hotTasks.length) })}
-          <div class="kpi-txt"><strong>${esc(t('kpi.hot'))}</strong><span class="xs muted">${openTasks.length} откр.</span></div>
+          <div class="kpi-txt"><strong>${esc(t('kpi.hot'))}</strong><span class="xs muted">${esc(t('kpi.openSub', { n: openTasks.length }))}</span></div>
         </button>
         <button type="button" class="kpi-tile" id="kpi-gpa-btn">
           ${renderRingSVG({ pct: Math.round((gpa.gpa / 4) * 100), size: 46, stroke: 4.5, color: gpa.scholarshipSafe ? 'var(--green)' : 'var(--amber)', label: gpa.gpa.toFixed(2) })}
@@ -458,14 +470,14 @@ export function renderToday(root) {
         </button>
         <a class="kpi-tile" href="#learn">
           ${renderRingSVG({ pct: courses.length ? 100 : 0, size: 46, stroke: 4.5, color: 'var(--blue)', label: String(courses.length) })}
-          <div class="kpi-txt"><strong>${esc(t('kpi.courses'))}</strong><span class="xs muted">${isCanvasConnected() ? formatRelativeSync(syncMeta.canvasLastSync) : 'Синк'}</span></div>
+          <div class="kpi-txt"><strong>${esc(t('kpi.courses'))}</strong><span class="xs muted">${isCanvasConnected() ? formatRelativeSync(syncMeta.canvasLastSync) : t('kpi.syncSub')}</span></div>
         </a>
       </div>
 
       <!-- Тепловая карта нагрузки на 7 дней (Burnout Meter #5) -->
       <section class="card stack-xs" style="padding:14px 16px">
         <div class="row-between" style="flex-wrap:wrap;gap:6px">
-          <strong class="sm">⚡ Нагрузка на 7 дней</strong>
+          <strong class="sm">${esc(t('burnout.title'))}</strong>
           <span class="xs muted">${esc(peakTxt)}</span>
         </div>
         <div class="burnout-strip">
@@ -473,7 +485,7 @@ export function renderToday(root) {
             <button type="button" class="burn-day lvl-${d.level}" data-burn-dow="${d.dow}" data-burn-hw="${d.dueHw}">
               <span class="xs muted" style="font-weight:750">${esc(d.label)}</span>
               <span class="burn-dot"></span>
-              <span class="mono" style="font-size:.69rem;font-weight:800">${d.dueEx ? '🎓Экз' : d.dueHw ? `${d.dueHw} ДЗ` : d.classes ? `${d.classes} п.` : '—'}</span>
+              <span class="mono" style="font-size:.69rem;font-weight:800">${d.dueEx ? esc(t('burnout.exam')) : d.dueHw ? `${d.dueHw} ${esc(t('burnout.hw'))}` : d.classes ? `${d.classes} ${esc(t('burnout.cls'))}` : '—'}</span>
             </button>
           `).join('')}
         </div>
