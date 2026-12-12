@@ -6,7 +6,7 @@
 import { CONFIG } from '../config.js';
 import {
   db, isAuthenticated, isAdmin, signOut, updateLocalProfile,
-  createTelegramLinkCode, getPublicAuthorTag,
+  createTelegramLinkCode, getPublicAuthorTag, resetLocalUserData,
 } from '../db.js';
 import { getLocalGeminiKey, setLocalGeminiKey } from '../ai.js';
 import {
@@ -106,10 +106,13 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
             В чатах, Swap Board и Банке РК ты виден строго как: <strong class="mono">${esc(publicTag)}</strong>
           </div>
         </div>
-        ${authed
-          ? `<button type="button" class="btn btn-sm btn-soft" id="pr-signout">${icon('logOut', 14)} ${esc(t('profile.signOut'))}</button>`
-          : `<button type="button" class="btn btn-sm btn-primary" id="pr-signin">${icon('logIn', 14)} ${esc(t('profile.signIn'))}</button>`
-        }
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-xs btn-ghost" id="pr-reset-local" title="Очистить кэш этого браузера">${icon('trash', 13)} Сбросить кэш</button>
+          ${authed
+            ? `<button type="button" class="btn btn-sm btn-soft" id="pr-signout">${icon('logOut', 14)} ${esc(t('profile.signOut'))}</button>`
+            : `<button type="button" class="btn btn-sm btn-primary" id="pr-signin">${icon('logIn', 14)} ${esc(t('profile.signIn'))}</button>`
+          }
+        </div>
       </div>
 
       ${renderHintBox(t('profile.publicNameHint'), { iconName: 'shield', compact: true })}
@@ -230,6 +233,13 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
   root.querySelector('#pr-theme')?.addEventListener('click', () => { onToggleTheme?.(); renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleTheme, getTheme }); });
   root.querySelector('#pr-wrapped')?.addEventListener('click', () => openWrappedSheet());
   root.querySelector('#pr-signin')?.addEventListener('click', () => onOpenAuthGate?.());
+  root.querySelector('#pr-reset-local')?.addEventListener('click', () => {
+    if (!confirm('Очистить локально сохранённые курсы, задачи и токены в этом браузере? (Облачные данные в аккаунте не удаляются)')) return;
+    resetLocalUserData();
+    updateTopGradesBadge();
+    showToast('Локальные данные очищены');
+    onAuthChange?.();
+  });
   root.querySelector('#pr-signout')?.addEventListener('click', async () => {
     await signOut();
     showToast('Вы вышли из аккаунта');

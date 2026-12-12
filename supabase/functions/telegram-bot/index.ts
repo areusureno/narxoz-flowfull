@@ -19,8 +19,8 @@ const SUBJECT_NAMES: Record<string, string> = {
   english: 'Иностранный язык',
 };
 const CODE_HUMAN_NAMES: Record<string, string> = {
-  MATH1001: 'Математический анализ I',
-  MATH1002: 'Линейная алгебра',
+  MATH1001: 'Линейная алгебра',
+  MATH1002: 'Математический анализ I',
   MATH1003: 'Дискретная математика',
   MATH1004: 'Математический анализ II',
   CSS1001: 'АиП',
@@ -28,6 +28,14 @@ const CODE_HUMAN_NAMES: Record<string, string> = {
   ENL1010: 'Иностранный язык',
   ICT1214: 'ИКТ',
   GED1111: 'Этика и письмо',
+  ECN1001: 'Микроэкономика',
+  ECN1002: 'Макроэкономика',
+  FIN1001: 'Финансы',
+  FIN2001: 'Корпоративные финансы',
+  ACC1001: 'Бухгалтерский учёт',
+  MGT1001: 'Менеджмент',
+  MKT1001: 'Маркетинг',
+  LAW1001: 'Основы права',
 };
 
 const CORS = {
@@ -584,9 +592,12 @@ Deno.serve(async (req) => {
           { text: `Расшифруй голосовую заметку студента Narxoz и извлеки задачу. Верни СТРОГО JSON:\n{"title":"Короткое название задачи","note":"Детали","due":"YYYY-MM-DD или пустая строка"}` },
           { inline_data: { mime_type: msg.voice.mime_type || 'audio/ogg', data: b64 } },
         ]);
+        const defaultSubId = Array.isArray(user.state.customCourses) && user.state.customCourses[0]?.id
+          ? String(user.state.customCourses[0].id)
+          : 'general';
         const newTask = {
           id: `tg-v-${Date.now()}`,
-          subjectId: 'algo',
+          subjectId: defaultSubId,
           title: String(parsed.title || 'Голосовая заметка из Telegram'),
           note: String(parsed.note || ''),
           due: String(parsed.due || ''),
@@ -615,9 +626,12 @@ Deno.serve(async (req) => {
         if (cleanText) parts.push({ text: cleanText.slice(0, 12000) });
         if (b64) parts.push({ inline_data: { mime_type: 'image/jpeg', data: b64 } });
         const topicData = await callGeminiJson(parts);
+        const defaultSubId = Array.isArray(user.state.customCourses) && user.state.customCourses[0]?.id
+          ? String(user.state.customCourses[0].id)
+          : 'general';
         const newTopic = {
           id: `tg-ai-${Date.now()}`,
-          subjectId: 'algo',
+          subjectId: defaultSubId,
           title: String(topicData.title || 'AI-конспект из Telegram'),
           subtitle: String(topicData.subtitle || 'Из Telegram-бота'),
           level: 'AI-конспект',

@@ -55,7 +55,21 @@ function read(key, fallback) {
   } catch { return fallback; }
 }
 function write(key, val) {
-  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch (err) {
+    // Защита от переполнения 5 МБ лимита localStorage на iPhone Safari
+    if (key === LS.personal && val && typeof val === 'object') {
+      try {
+        const trimmed = {
+          ...val,
+          aiChats: Array.isArray(val.aiChats) ? val.aiChats.slice(0, 12) : [],
+          courseMaterials: {},
+        };
+        localStorage.setItem(key, JSON.stringify(trimmed));
+      } catch {}
+    }
+  }
 }
 
 export function isCloudConfigured() {
@@ -90,10 +104,7 @@ export const db = {
 };
 
 function createDefaultPersonal() {
-  const grades = {};
-  for (const s of SUBJECTS) {
-    grades[s.id] = { rk1: 80, rk2: 85, exam: 85, credits: s.credits || 5, absences: 0, maxAbsences: s.maxAbsences || 6 };
-  }
+  // Полностью чистый старт (без фейковых курсов и оценок — всё заполняется после синка Canvas / DU или ручного добавления!)
   return {
     tasks: [],
     doneIds: [],
@@ -101,10 +112,10 @@ function createDefaultPersonal() {
     focusMin: 0,
     focusBySub: {},
     focusDays: {}, // 'YYYY-MM-DD' -> minutes
-    grades,
+    grades: {},
     customSchedule: null, // если студент настроил своё расписание — массив пар
     aiTopics: [], // личные темы, созданные через Gemini AI
-    // Narxoz Flow 4.0: управление курсами, универсальные оценки, история AI-чата, планы регистрации А/Б/В
+    // Narxoz Flow 4.2: управление курсами, универсальные оценки, история AI-чата, планы регистрации А/Б/В
     customCourses: [],
     hiddenCourseIds: [],
     renamedCourses: {},
@@ -443,25 +454,47 @@ export async function signUpWithEmail({ email, password, displayName }) {
   if (!cleanEmail.includes('@')) return { error: 'Укажи свою эску Narxoz (например, s00000000) или email' };
   if (!password || password.length < 6) return { error: 'Пароль — минимум 6 символов' };
 
+  const cleanName = String(displayName || '').trim() || cleanEmail.split('@')[0];
+
   try {
     const data = await authFetch('signup', {
       body: {
         email: cleanEmail,
         password,
-        data: { display_name: String(displayName || '').trim() || cleanEmail.split('@')[0] },
+        data: { display_name: cleanName },
       },
     });
-    if (data.access_token) {
-      saveSession(data);
+    // Supabase может вернуть access_token как в корне, так и внутри data.session
+    const sess = data?.access_token
+      ? data
+      : (data?.session?.access_token ? { ...data.session, user: data.user || data.session.user } : null);
+
+    if (sess) {
+      resetPersonalForAccountSwitch(sess.user?.id);
+      saveSession(sess);
       exitGuestMode();
-      db.profile.displayName = String(displayName || '').trim() || db.profile.displayName;
+      db.profile.displayName = cleanName;
       db.profile.email = cleanEmail;
       write(LS.profile, db.profile);
       await syncFromCloud().catch(() => {});
       return { ok: true };
     }
+
+    // Мгновенный авто-вход сразу после регистрации (если signup не вернул токен напрямую)
+    const autoIn = await signInWithEmail({ email: cleanEmail, password });
+    if (autoIn.ok) {
+      await updateLocalProfile({ displayName: cleanName }).catch(() => {});
+      return { ok: true };
+    }
+
     return { ok: true, confirmEmail: true, resolvedEmail: cleanEmail };
   } catch (err) {
+    // Если аккаунт с таким логином уже создан — пробуем сразу войти с введённым паролем
+    if (/already registered|already exists/i.test(String(err.message || ''))) {
+      const autoIn = await signInWithEmail({ email: cleanEmail, password });
+      if (autoIn.ok) return { ok: true };
+      return { error: 'Этот логин уже зарегистрирован — войди со своим паролем или нажми «Забыли пароль?»' };
+    }
     return { error: err.message };
   }
 }
@@ -473,6 +506,7 @@ export async function signInWithEmail({ email, password }) {
     const data = await authFetch('token?grant_type=password', {
       body: { email: cleanEmail, password },
     });
+    resetPersonalForAccountSwitch(data?.user?.id);
     saveSession(data);
     exitGuestMode();
     db.profile.email = cleanEmail;
@@ -483,9 +517,40 @@ export async function signInWithEmail({ email, password }) {
   }
 }
 
-export function getGoogleOAuthUrl() {
-  const redirect = encodeURIComponent(window.location.origin + window.location.pathname);
-  return `${baseUrl()}/auth/v1/authorize?provider=google&redirect_to=${redirect}`;
+export async function resetPasswordEmail(email) {
+  const cleanEmail = normalizeLoginToEmail(email);
+  if (!cleanEmail.includes('@')) return { error: 'Укажи корректную эску или email' };
+  try {
+    await authFetch('recover', { body: { email: cleanEmail } });
+    return { ok: true, email: cleanEmail };
+  } catch (err) {
+    return { error: err.message || 'Не удалось отправить письмо для сброса пароля' };
+  }
+}
+
+function resetPersonalForAccountSwitch(nextUid) {
+  const prevUid = db.session?.user?.id || '';
+  if (nextUid && prevUid && prevUid !== nextUid) {
+    db.personal = createDefaultPersonal();
+    write(LS.personal, db.personal);
+    try { localStorage.removeItem('nf3_canvas_local_creds'); } catch {}
+  }
+}
+
+export function resetLocalUserData() {
+  db.personal = createDefaultPersonal();
+  db.profile = {
+    displayName: 'Студент',
+    major: CONFIG.DEFAULT_MAJOR,
+    groupCode: CONFIG.DEFAULT_GROUP,
+    role: 'student',
+    email: '',
+  };
+  write(LS.personal, db.personal);
+  write(LS.profile, db.profile);
+  for (const k of ['nf3_canvas_local_creds', 'nf4_stream_chats_cache', 'nf4_poll_cache_v1', 'nf4_reg_sections_extra']) {
+    try { localStorage.removeItem(k); } catch {}
+  }
 }
 
 export async function signOut() {
@@ -494,6 +559,8 @@ export async function signOut() {
     authFetch('logout', { token }).catch(() => {});
   }
   clearSession();
+  // Защита приватности на общих компьютерах кампуса: полностью очищаем личные данные и токены при выходе!
+  resetLocalUserData();
   exitGuestMode();
 }
 
@@ -618,13 +685,68 @@ export function resetPersonalSchedule() {
   savePersonal();
 }
 export function matchSubjectByName(name) {
-  const s = String(name || '').toLowerCase();
-  if (/линал|линейн|алгебр|math1001/.test(s)) return 'linalg';
-  if (/матан|анализ|calc|math1002/.test(s)) return 'calc1';
-  if (/алго|программ|java|css1001/.test(s)) return 'algo';
-  if (/этик|письм|ged1111/.test(s)) return 'ethics';
-  if (/иностр|англ|english|enl1010/.test(s)) return 'english';
-  return SUBJECTS[0].id;
+  const clean = String(name || '').trim();
+  const s = clean.toLowerCase();
+  if (!clean) return 'general';
+  // 1) Сначала ищем среди реальных курсов студента
+  const existing = (db.personal.customCourses || []).find((c) => {
+    const cn = String(c.name || '').toLowerCase();
+    const cc = String(c.code || '').toLowerCase();
+    return (cc && s.includes(cc)) || (cn && (s.includes(cn) || cn.includes(s)));
+  });
+  if (existing) return existing.id;
+
+  // 2) Встроенные ID (для автоматического подключения 55 конспектов, если предмет реально совпадает)
+  if (/линал|линейн|math1001/.test(s)) return ensureCourseExists({ id: 'linalg', code: 'MATH1001', name: clean || 'Линейная алгебра' });
+  if (/матан.*1|математический анализ\s*i\b|math1002/.test(s)) return ensureCourseExists({ id: 'calc1', code: 'MATH1002', name: clean || 'Математический анализ I' });
+  if (/алго|программ|java|css1001/.test(s)) return ensureCourseExists({ id: 'algo', code: 'CSS1001', name: clean || 'Алгоритмизация и программирование' });
+  if (/этик|письм|ged1111/.test(s)) return ensureCourseExists({ id: 'ethics', code: 'GED1111', name: clean || 'Этические принципы и письмо' });
+  if (/иностр|англ|english|enl1010/.test(s)) return ensureCourseExists({ id: 'english', code: 'ENL1010', name: clean || 'Иностранный язык' });
+
+  // 3) Любая другая дисциплина любого факультета (Финансы, Право, Экономика, Маркетинг и т.д.) — создаём реальный курс!
+  const codeMatch = clean.toUpperCase().match(/\b([A-Z]{2,5}\d{3,4}(?:-[A-Z0-9]+)*)\b/);
+  const slug = (codeMatch ? codeMatch[1] : clean).toLowerCase().replace(/[^a-z0-9а-яёәіңғүұқөһ]+/gi, '-').replace(/^-|-$/g, '').slice(0, 28) || `sub-${Date.now().toString(36)}`;
+  return ensureCourseExists({ id: `sub-${slug}`, code: codeMatch ? codeMatch[1] : '', name: clean });
+}
+
+function ensureCourseExists({ id, code = '', name }) {
+  if (!Array.isArray(db.personal.customCourses)) db.personal.customCourses = [];
+  const found = db.personal.customCourses.find((c) => c.id === id);
+  if (!found) {
+    db.personal.customCourses.push({
+      id,
+      code,
+      name: String(name || id).trim(),
+      short: String(name || id).trim().slice(0, 18),
+      credits: 5,
+    });
+  }
+  return id;
+}
+
+export function addManualCourse({ name, code = '', credits = 5, gradingScheme = '2rk' }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return null;
+  const cleanCode = String(code || '').trim().toUpperCase();
+  const slug = (cleanCode || cleanName).toLowerCase().replace(/[^a-z0-9а-яёәіңғүұқөһ]+/gi, '-').replace(/^-|-$/g, '').slice(0, 24);
+  const id = `man-${slug || 'course'}-${Date.now().toString(36).slice(-4)}`;
+  if (!Array.isArray(db.personal.customCourses)) db.personal.customCourses = [];
+  const cr = Math.max(0, Math.min(12, Number(credits) || 5));
+  db.personal.customCourses.push({
+    id,
+    code: cleanCode,
+    name: cleanName,
+    short: cleanName.length > 18 ? `${cleanName.slice(0, 16)}…` : cleanName,
+    credits: cr,
+    manual: true,
+  });
+  db.personal.grades[id] = {
+    rk1: 80, rk2: 85, exam: 85,
+    credits: cr,
+    gradingScheme: ['2rk', '1rk', 'summative'].includes(gradingScheme) ? gradingScheme : '2rk',
+  };
+  savePersonal();
+  return id;
 }
 
 // Поделиться расписанием с одногруппником в 1 клик (компактный код)
@@ -799,8 +921,8 @@ export function computeSemesterGPA() {
   const hiddenSet = new Set(Array.isArray(db.personal.hiddenCourseIds) ? db.personal.hiddenCourseIds : []);
   const renamed = db.personal.renamedCourses || {};
   const customList = Array.isArray(db.personal.customCourses) ? db.personal.customCourses : [];
-  const rawSubs = customList.length > 0 ? customList : SUBJECTS;
-  const allSubs = rawSubs
+  // Полностью пустой старт: считаем GPA ТОЛЬКО по реальным курсам студента (из Canvas, DU или добавленным вручную)
+  const allSubs = customList
     .filter((s) => s && !hiddenSet.has(s.id))
     .map((s) => (renamed[s.id] ? { ...s, name: renamed[s.id], short: renamed[s.id].slice(0, 18) } : s));
 
@@ -808,11 +930,12 @@ export function computeSemesterGPA() {
     const g = getSubjectGrade(s.id);
     const breakdown = Array.isArray(db.personal.gradeBreakdown?.[s.id]) ? db.personal.gradeBreakdown[s.id] : [];
     const sc = calculateUniversalCourseScore(g, breakdown);
-    const credits = Math.max(1, Number(g.credits || s.credits) || 5);
+    const rawCredits = g.credits ?? s.credits;
+    const credits = rawCredits === 0 ? 0 : Math.max(1, Number(rawCredits) || 5);
     const scoreForGpa = sc.currentPct !== null ? sc.currentPct : sc.total;
     const effGrade = sc.hasRealData ? calculateUniversalCourseScore({ ...g, summativeScore: scoreForGpa, manualSaved: true }, breakdown).grade : sc.grade;
 
-    if (sc.hasRealData) {
+    if (sc.hasRealData && credits > 0) {
       realCount++;
       weighted += sc.grade.gpa * credits;
       totalCredits += credits;
@@ -833,10 +956,12 @@ export function computeSemesterGPA() {
     });
   }
 
-  // Если реальных оценок ещё нет, показываем прогноз по текущим ползункам What-If
+  // Если курсы уже есть, но реальных оценок ещё нет — показываем предварительный расчёт по What-If
   if (!realCount && rows.length) {
     for (const r of rows) {
-      const cr = Math.max(1, Number(r.g.credits || r.subject.credits) || 5);
+      const rawCr = r.g.credits ?? r.subject.credits;
+      const cr = rawCr === 0 ? 0 : Math.max(1, Number(rawCr) || 5);
+      if (cr <= 0) continue;
       weighted += r.score.grade.gpa * cr;
       totalCredits += cr;
       if (r.score.total < 70) scholarshipSafe = false;
@@ -886,7 +1011,7 @@ export function getSubject(id) {
   const renamed = db.personal.renamedCourses || {};
   const found = (db.personal.customCourses || []).find((c) => c.id === id)
     || SUBJECTS.find((s) => s.id === id)
-    || SUBJECTS[0];
+    || { id: id || 'general', code: '', name: id && id !== 'general' ? String(id) : 'Общее', short: id && id !== 'general' ? String(id).slice(0, 16) : 'Общее', color: '#D41333', credits: 5 };
   if (found && renamed[found.id]) {
     return { ...found, name: renamed[found.id], short: renamed[found.id].slice(0, 18) };
   }

@@ -104,9 +104,11 @@ function resolveCourseId(item) {
     || (matched === 'ethics' && /ged1111|этик|письм|ethics/i.test(text))
     || (matched === 'english' && /enl1010|иностр|англ|english/i.test(text));
   if (isBuiltin) return matched;
+  // Если курс уже есть среди реальных Canvas-курсов студента (любой специальности) — склеиваем с ним!
+  if (matched && !['linalg', 'calc1', 'algo', 'ethics', 'english'].includes(matched)) return matched;
   if (item?.streamId) return `du-stream-${item.streamId}`;
   if (normCode) return `du-${normCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-  return matched;
+  return matched || 'general';
 }
 
 // ── Мягкое 100% слияние данных DU с данными Canvas и личным состоянием ──

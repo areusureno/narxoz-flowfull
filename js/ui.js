@@ -180,13 +180,15 @@ export function formatDue(iso) {
 
 export function isBurningTask(tk) {
   if (!tk) return false;
-  if (tk.submissionState === 'missing') return true;
-  if (!tk.due) return false;
+  if (!tk.due) return tk.submissionState === 'missing';
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const dt = new Date(`${tk.due}T00:00:00`);
   if (Number.isNaN(dt.getTime())) return false;
-  return Math.round((dt - today) / 86400000) <= 3;
+  const diff = Math.round((dt - today) / 86400000);
+  // Игнорируем старые незакрытые задания прошлого семестра (> 45 дней просрочки), чтобы не забивали «Горящие ДЗ»
+  if (diff < -45) return false;
+  return tk.submissionState === 'missing' || diff <= 3;
 }
 
 export function calcNarxozGrade(totalScore) {

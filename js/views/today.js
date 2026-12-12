@@ -9,7 +9,7 @@ import { CONFIG } from '../config.js';
 import {
   db, getSchedule, getAllTasks, isTaskDone, toggleTaskDone,
   computeSemesterGPA, upsertPersonalLesson, deletePersonalLesson,
-  getFreshAccessToken, isAuthenticated, isAdmin,
+  getFreshAccessToken, isAuthenticated, isAdmin, matchSubjectByName, addManualCourse,
 } from '../db.js';
 import { getCourses, getCourseById, getCourseMetrics } from '../courses.js';
 import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet, formatRelativeSync } from '../connectors/canvas.js';
@@ -265,7 +265,7 @@ function buildLiveCardHtml(st) {
         ${st.kind === 'live' ? '<i class="live-dot"></i>' : icon('check', 13)}
         <span>${esc(st.pill)}</span>
       </span>
-      <span class="mono xs" style="opacity:.82">Narxoz 4.1</span>
+      <span class="mono xs" style="opacity:.82">Narxoz 4.2</span>
     </div>
     <h2 style="margin-top:12px;font-size:1.38rem;line-height:1.18">${esc(st.title)}</h2>
     <p class="sm" style="margin-top:5px;opacity:.88">${esc(st.sub)}</p>
@@ -284,15 +284,21 @@ export function refreshTodayLiveCard() {
 function openLessonEditor(existing, onSaved) {
   const courses = getCourses();
   const isEdit = Boolean(existing);
-  const l = existing || { id: `l-${Date.now()}`, day: selectedDay, start: '09:30', end: '10:45', subjectId: courses[0]?.id || 'linalg', room: '', type: 'Лекция' };
+  const l = existing || { id: `l-${Date.now()}`, day: selectedDay, start: '09:30', end: '10:45', subjectId: courses[0]?.id || '', room: '', type: 'Лекция' };
 
   openSheet(isEdit ? 'Редактировать пару' : 'Добавить пару', `
     <form class="stack" id="le-form">
       <div class="field">
         <label>Дисциплина</label>
-        <select class="input" name="subjectId">
-          ${courses.map((c) => `<option value="${esc(c.id)}" ${l.subjectId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-        </select>
+        ${courses.length ? `
+          <select class="input" name="subjectId">
+            ${courses.map((c) => `<option value="${esc(c.id)}" ${l.subjectId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            <option value="__new__">➕ Другой предмет (ввести вручную)</option>
+          </select>
+          <input class="input" name="customSubject" id="le-custom-sub" placeholder="Название предмета…" style="margin-top:6px;display:none">
+        ` : `
+          <input class="input" name="customSubject" required placeholder="Напр. Микроэкономика, Право, Матан II…">
+        `}
       </div>
       <div class="row" style="gap:10px">
         <div class="field" style="flex:1">
@@ -316,10 +322,23 @@ function openLessonEditor(existing, onSaved) {
       </div>
     </form>
   `, (box, close) => {
+    const sel = box.querySelector('select[name="subjectId"]');
+    const customIn = box.querySelector('#le-custom-sub');
+    sel?.addEventListener('change', () => {
+      if (!customIn) return;
+      const show = sel.value === '__new__';
+      customIn.style.display = show ? 'block' : 'none';
+      customIn.required = show;
+    });
     box.querySelector('#le-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(e.currentTarget);
-      upsertPersonalLesson({ ...l, subjectId: String(fd.get('subjectId')), day: Number(fd.get('day')), start: String(fd.get('start')), end: String(fd.get('end')), room: String(fd.get('room') || '').trim() });
+      let subjectId = String(fd.get('subjectId') || '');
+      const customSub = String(fd.get('customSubject') || '').trim();
+      if (!subjectId || subjectId === '__new__') {
+        subjectId = customSub ? matchSubjectByName(customSub) : 'general';
+      }
+      upsertPersonalLesson({ ...l, subjectId, day: Number(fd.get('day')), start: String(fd.get('start')), end: String(fd.get('end')), room: String(fd.get('room') || '').trim() });
       close();
       showToast('Пара сохранена', 'success');
       if (onSaved) onSaved();
@@ -458,6 +477,23 @@ export function renderToday(root) {
 
       ${buildLiveCardHtml(live)}
 
+      ${!courses.length && !schedule.length && !openTasks.length ? `
+        <section class="card stack-sm" style="border-color:var(--crimson-border);background:linear-gradient(135deg,var(--crimson-soft),var(--surface))">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px">
+            <div>
+              <span class="badge badge-crimson">🚀 Быстрый старт · 2 шага</span>
+              <h2 style="margin-top:6px;font-size:1.15rem">Подключи свой Narxoz — и всё заполнится само</h2>
+              <p class="xs muted" style="margin-top:4px">Подходит для любой специальности и курса (IT, Финансы, Экономика, Право, Маркетинг, Менеджмент). Пока данные пустые — синхронизируй Canvas и DU за 30 секунд:</p>
+            </div>
+          </div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm btn-primary" id="td-onb-canvas">${icon('link', 14)} 1. Подключить Canvas LMS</button>
+            <button type="button" class="btn btn-sm btn-soft" id="td-onb-du">${icon('zap', 14)} 2. Синхронизировать DU</button>
+            <a class="btn btn-sm btn-ghost" href="#learn">${icon('plus', 14)} Добавить курс вручную</a>
+          </div>
+        </section>
+      ` : ''}
+
       <!-- 3 KPI-кольца -->
       <div class="kpi-strip">
         <button type="button" class="kpi-tile" id="kpi-hot-btn">
@@ -465,11 +501,11 @@ export function renderToday(root) {
           <div class="kpi-txt"><strong>${esc(t('kpi.hot'))}</strong><span class="xs muted">${esc(t('kpi.openSub', { n: openTasks.length }))}</span></div>
         </button>
         <button type="button" class="kpi-tile" id="kpi-gpa-btn">
-          ${renderRingSVG({ pct: Math.round((gpa.gpa / 4) * 100), size: 46, stroke: 4.5, color: gpa.scholarshipSafe ? 'var(--green)' : 'var(--amber)', label: gpa.gpa.toFixed(2) })}
-          <div class="kpi-txt"><strong>${esc(t('kpi.gpa'))}</strong><span class="xs muted">${gpa.scholarshipSafe ? '≥70% ✓' : '<70%'}</span></div>
+          ${renderRingSVG({ pct: courses.length ? Math.round((gpa.gpa / 4) * 100) : 0, size: 46, stroke: 4.5, color: !courses.length ? 'var(--ink-3)' : gpa.scholarshipSafe ? 'var(--green)' : 'var(--amber)', label: courses.length ? gpa.gpa.toFixed(2) : '—' })}
+          <div class="kpi-txt"><strong>${esc(t('kpi.gpa'))}</strong><span class="xs muted">${!courses.length ? esc(t('kpi.syncSub')) : gpa.scholarshipSafe ? '≥70% ✓' : '<70%'}</span></div>
         </button>
         <a class="kpi-tile" href="#learn">
-          ${renderRingSVG({ pct: courses.length ? 100 : 0, size: 46, stroke: 4.5, color: 'var(--blue)', label: String(courses.length) })}
+          ${renderRingSVG({ pct: courses.length ? 100 : 0, size: 46, stroke: 4.5, color: courses.length ? 'var(--blue)' : 'var(--ink-3)', label: String(courses.length) })}
           <div class="kpi-txt"><strong>${esc(t('kpi.courses'))}</strong><span class="xs muted">${isCanvasConnected() ? formatRelativeSync(syncMeta.canvasLastSync) : t('kpi.syncSub')}</span></div>
         </a>
       </div>
@@ -729,6 +765,8 @@ export function renderToday(root) {
     };
 
     root.querySelector('#td-ics-top')?.addEventListener('click', () => openLockScreenExportSheet());
+    root.querySelector('#td-onb-canvas')?.addEventListener('click', () => openCanvasConnectSheet(() => { updateTopGradesBadge(); renderToday(root); }));
+    root.querySelector('#td-onb-du')?.addEventListener('click', () => openDuConnectSheet(() => { updateTopGradesBadge(); renderToday(root); }));
     root.querySelector('#td-force-canvas')?.addEventListener('click', (e) => doForceCanvas(e.currentTarget));
     root.querySelector('#td-sync-hw')?.addEventListener('click', (e) => doForceCanvas(e.currentTarget));
     root.querySelector('#td-sync-grades')?.addEventListener('click', (e) => doForceCanvas(e.currentTarget));

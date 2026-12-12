@@ -1,10 +1,10 @@
-// Стартовый экран входа Narxoz Flow 4.1 (Auth Gate)
-// - Вход/регистрация по эске студента (sXXXXXXXX -> @narxoz.kz) или Email + пароль, либо Google OAuth
-// - Поддерживает быстрый ввод вида sXXXXXXXX:пароль
+// Стартовый экран входа Narxoz Flow 4.2 (Auth Gate)
+// - Вход и мгновенная регистрация по эске студента (sXXXXXXXX -> @narxoz.kz) или Email + пароль (без Google OAuth)
+// - Поддерживает быстрый ввод вида sXXXXXXXX:пароль и восстановление пароля
 // - Всегда есть честная кнопка «Посмотреть без аккаунта» (гостевой просмотр)
 // - Переключатель тем Spatial Warm (мягкий светлый) / Obsidian Black (чёрный) прямо на старте
 import {
-  db, signInWithEmail, signUpWithEmail, getGoogleOAuthUrl,
+  db, signInWithEmail, signUpWithEmail, resetPasswordEmail,
   enterGuestMode, normalizeLoginToEmail, isCloudConfigured,
 } from './db.js';
 import { icon } from './icons.js';
@@ -37,7 +37,7 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
             <span class="brand-logo">NF</span>
             <div class="brand-text">
               <span class="brand-title">Narxoz Flow</span>
-              <span class="brand-sub">Student OS · 4.0</span>
+              <span class="brand-sub">Student OS · 4.2</span>
             </div>
           </div>
           <div class="row" style="gap:7px">
@@ -51,32 +51,32 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
 
         <div class="auth-gate-grid">
           <section class="auth-showcase">
-            <span class="auth-eyebrow">${icon('sparkles', 13)} Narxoz University · Student OS 4.0</span>
+            <span class="auth-eyebrow">${icon('sparkles', 13)} Narxoz University · для всех факультетов</span>
             <h1 class="auth-hero-title">Один экран вместо <span>DU и Canvas</span></h1>
             <p class="auth-hero-sub">
-              Собери расписание, универсальный расчёт оценок и GPA, дедлайны Canvas, Конструктор Регистрации (План А/Б/В), чаты потоков, Банк РК и AI-агента в одном быстром приложении.
+              Собери свои реальные курсы, универсальный расчёт оценок и GPA, дедлайны Canvas, Конструктор Регистрации (План А/Б/В), чаты потоков, Банк РК и AI-агента в одном быстром приложении.
             </p>
 
             <div class="auth-features">
               <div class="auth-feat">
                 <span class="auth-feat-ic" style="--fc:var(--crimson)">${icon('award', 18)}</span>
                 <div>
-                  <strong>100% Оценки & What-If</strong>
-                  <p class="xs muted">ВСК-1 из DU + ВСК-2 из Canvas + прогноз стипендии</p>
+                  <strong>Универсальные оценки & GPA</strong>
+                  <p class="xs muted">ВСК-1 из DU + ВСК-2 из Canvas + Спасатель стипендии для любой специальности</p>
                 </div>
               </div>
               <div class="auth-feat">
                 <span class="auth-feat-ic" style="--fc:var(--blue)">${icon('layers', 18)}</span>
                 <div>
-                  <strong>Хаб курсов + 55 тем & AI</strong>
-                  <p class="xs muted">Конспекты, KaTeX, Java, SRS-карточки и слайды курсов</p>
+                  <strong>Свои курсы, файлы & AI-сканер</strong>
+                  <p class="xs muted">Силлабус из PDF, прямые ссылки на слайды и AI-конспекты</p>
                 </div>
               </div>
               <div class="auth-feat">
                 <span class="auth-feat-ic" style="--fc:var(--green)">${icon('shield', 18)}</span>
                 <div>
-                  <strong>Retake Alert & Банк РК</strong>
-                  <p class="xs muted">Контроль 20% пропусков + 100% анонимные вопросы с РК</p>
+                  <strong>Регистрация А/Б/В & Банк РК</strong>
+                  <p class="xs muted">Конструктор потоков без конфликтов + 100% анонимный Банк РК</p>
                 </div>
               </div>
             </div>
@@ -91,18 +91,21 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
             <form id="ag-form" class="stack-sm" style="margin-top:14px">
               ${gateMode === 'signup' ? `
                 <div class="field">
-                  <label for="ag-name">Имя (как к тебе обращаться)</label>
-                  <input class="input" id="ag-name" placeholder="Например: Ерасыл" value="${esc(db.profile.displayName === 'Студент' ? '' : db.profile.displayName)}" autocomplete="name">
+                  <label for="ag-name">Имя и фамилия (публично видно только «Имя Ф.»)</label>
+                  <input class="input" id="ag-name" placeholder="Например: Алихан Касымов" value="${esc(db.profile.displayName === 'Студент' ? '' : db.profile.displayName)}" autocomplete="name">
                 </div>` : ''}
 
               <div class="field">
-                <label for="ag-login">Эска студента (логин Narxoz)</label>
-                <input class="input" id="ag-login" placeholder="Например: s00000000" autocomplete="username" required>
+                <label for="ag-login">Эска студента или Email</label>
+                <input class="input" id="ag-login" placeholder="Например: s00000000 или email" autocomplete="username" required>
                 <span class="xs muted mono" id="ag-login-hint" hidden></span>
               </div>
 
               <div class="field">
-                <label for="ag-pass">Пароль</label>
+                <div class="row-between">
+                  <label for="ag-pass">Пароль</label>
+                  ${gateMode === 'login' && isCloudConfigured() ? `<button type="button" class="xs" id="ag-forgot" style="color:var(--crimson-strong);font-weight:750">Забыли пароль?</button>` : ''}
+                </div>
                 <div class="pass-wrap">
                   <input class="input" type="${showPass ? 'text' : 'password'}" id="ag-pass"
                     placeholder="Минимум 6 символов"
@@ -117,20 +120,14 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
               <p id="ag-err" class="xs auth-err" hidden></p>
 
               <button type="submit" class="btn btn-primary btn-full" id="ag-submit" style="margin-top:4px">
-                ${icon('logIn', 16)} ${gateMode === 'login' ? 'Войти и синхронизировать' : 'Создать аккаунт'}
+                ${icon('logIn', 16)} ${gateMode === 'login' ? 'Войти и синхронизировать' : 'Создать аккаунт и войти'}
               </button>
             </form>
-
-            ${isCloudConfigured() ? `
-              <div class="auth-divider"><span>или</span></div>
-              <a class="btn btn-secondary btn-full" href="${esc(getGoogleOAuthUrl())}">
-                ${icon('globe', 16)} Продолжить через Google
-              </a>` : ''}
 
             <div class="auth-trust">
               <span style="color:var(--green);flex:none;margin-top:1px">${icon('lock', 15)}</span>
               <span class="xs muted">
-                Это твой отдельный облачный аккаунт <strong>Narxoz Flow</strong>. Пароль от Microsoft / DU сюда вводить не нужно — Canvas и DU подключаются безопасно внутри.
+                Это твой отдельный облачный аккаунт <strong>Narxoz Flow</strong> — придумай любой пароль (пароль от Microsoft / DU вводить не нужно). Canvas и DU подключаются безопасно внутри.
               </span>
             </div>
 
@@ -191,6 +188,18 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
       if (inp) inp.type = showPass ? 'text' : 'password';
       const btn = host.querySelector('#ag-eye');
       if (btn) btn.innerHTML = icon(showPass ? 'eyeOff' : 'eye', 17);
+    });
+
+    host.querySelector('#ag-forgot')?.addEventListener('click', async () => {
+      const login = host.querySelector('#ag-login')?.value.trim() || '';
+      if (!login) {
+        showToast('Сначала введи свою эску или email в поле логина', 'error');
+        host.querySelector('#ag-login')?.focus();
+        return;
+      }
+      const res = await resetPasswordEmail(login);
+      if (res.error) showToast(res.error, 'error');
+      else showToast(`Ссылка для сброса пароля отправлена на ${res.email}`, 'success');
     });
 
     host.querySelector('#ag-form')?.addEventListener('submit', async (e) => {

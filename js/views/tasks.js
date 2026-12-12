@@ -30,6 +30,7 @@ function openAddTaskSheet(onDone) {
           <label>Курс</label>
           <select class="input" name="subjectId">
             ${courses.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}
+            <option value="general">Общее / Без курса</option>
           </select>
         </div>
         <div class="field" style="flex:1">

@@ -147,22 +147,26 @@ export function openGradesDrawer() {
       <div class="card card-flat" style="padding:14px;background:var(--surface-2)">
         <div class="row-between">
           <div>
-            <div class="xs muted">${esc(t('grades.semesterGpa'))}${gpa.hasRealData ? '' : ' (What-If)'}</div>
-            <div class="mono" style="font-size:1.9rem;font-weight:900;line-height:1.1;margin-top:2px">${gpa.gpa.toFixed(2)} <span class="sm muted">/ 4.00</span></div>
+            <div class="xs muted">${esc(t('grades.semesterGpa'))}${!courses.length ? '' : gpa.hasRealData ? '' : ' (What-If)'}</div>
+            <div class="mono" style="font-size:1.9rem;font-weight:900;line-height:1.1;margin-top:2px">${courses.length ? gpa.gpa.toFixed(2) : '—'} <span class="sm muted">/ 4.00</span></div>
           </div>
-          <span class="badge ${gpa.retakeRiskCount ? 'badge-crimson' : gpa.scholarshipSafe ? 'badge-green' : 'badge-amber'}">
+          ${courses.length ? `<span class="badge ${gpa.retakeRiskCount ? 'badge-crimson' : gpa.scholarshipSafe ? 'badge-green' : 'badge-amber'}">
             ${gpa.retakeRiskCount ? esc(t('grades.retakeRisk')) : gpa.scholarshipSafe ? '≥ 70% ✓' : '< 70%'}
-          </span>
+          </span>` : `<span class="badge badge-soft">Ожидает синк</span>`}
         </div>
         <p class="xs muted" style="margin-top:6px">
-          ${gpa.scholarshipSafe ? esc(t('grades.scholarshipOk')) : esc(t('grades.scholarshipRisk'))} · ${gpa.totalCredits} кр.
+          ${courses.length
+            ? `${gpa.scholarshipSafe ? esc(t('grades.scholarshipOk')) : esc(t('grades.scholarshipRisk'))} · ${gpa.totalCredits} кр.`
+            : 'Подключи Canvas LMS или AIS DU, чтобы здесь автоматически появились все твои дисциплины и живые баллы.'}
         </p>
         <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn btn-xs btn-ai" id="gd-wrapped">${icon('sparkles', 13)} ${esc(t('grades.wrappedBtn'))}</button>
+          ${courses.length
+            ? `<button type="button" class="btn btn-xs btn-ai" id="gd-wrapped">${icon('sparkles', 13)} ${esc(t('grades.wrappedBtn'))}</button>`
+            : `<button type="button" class="btn btn-xs btn-primary" id="gd-connect-empty">${icon('link', 13)} Подключить Canvas</button>`}
         </div>
       </div>
 
-      <div class="stack-sm">
+      ${metrics.length ? `<div class="stack-sm">
         ${metrics.map(({ course, score }) => {
           const pct = score.currentPct;
           const pctColor = pct === null ? 'var(--ink-3)' : pct >= 70 ? 'var(--green)' : pct >= 50 ? 'var(--amber)' : 'var(--crimson-strong)';
@@ -184,7 +188,7 @@ export function openGradesDrawer() {
             ${hint ? `<div class="xs" style="color:${score.failedAdmission ? 'var(--crimson-strong)' : 'var(--ink-2)'}">${esc(hint)}</div>` : ''}
           </button>`;
         }).join('')}
-      </div>
+      </div>` : `<div class="empty-box"><strong class="sm">Курсов пока нет</strong><p class="xs muted" style="margin-top:4px">Как только синхронизируешь Canvas или DU (либо добавишь курс вручную), все баллы и прогноз стипендии появятся здесь.</p></div>`}
 
       ${renderHintBox(t('grades.hint'), { iconName: 'info', compact: true })}
     `;
@@ -193,6 +197,10 @@ export function openGradesDrawer() {
     box.querySelector('#gd-wrapped')?.addEventListener('click', () => {
       closeGradesDrawer();
       openWrappedSheet();
+    });
+    box.querySelector('#gd-connect-empty')?.addEventListener('click', () => {
+      closeGradesDrawer();
+      openCanvasConnectSheet(() => { updateTopGradesBadge(); window.dispatchEvent(new CustomEvent('nf:data-updated')); });
     });
     box.querySelector('#gd-sync')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;

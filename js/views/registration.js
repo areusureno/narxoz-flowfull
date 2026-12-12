@@ -10,7 +10,7 @@ import { SEED_REG_SECTIONS, parseDuRegistrationText } from '../../data/registrat
 import { CONFIG } from '../config.js';
 import {
   db, saveRegPlan, toggleHideRegSubject, adminBulkAddTeachers,
-  getPublicAuthorTag, getFreshAccessToken, isAuthenticated,
+  getPublicAuthorTag, getFreshAccessToken, isAuthenticated, isAdmin,
 } from '../db.js';
 import { getCourses, resolveHumanCourseTitle } from '../courses.js';
 import { icon } from '../icons.js';
@@ -162,32 +162,42 @@ function ensureDuDetectorRunning() {
 }
 
 function openAdminImportDuSheet(onImported) {
-  openSheet('Админ-импорт таблицы регистрации DU', `
+  const admin = isAdmin();
+  openSheet('📥 Импорт потоков из DU (любая специальность)', `
     <form class="stack" id="du-reg-imp">
-      ${renderHintBox('Выдели всю таблицу на странице du.narxoz.kz/individual-curriculum/.../registration (Ctrl+A / Ctrl+C) и вставь сюда. Парсер сам достанет коды, предметы, часы, преподавателей, расписание и места — и сразу добавит в Конструктор и в Банк Преподавателей!', { iconName: 'zap', compact: true })}
+      ${renderHintBox('Работает для ЛЮБОГО факультета и курса! Выдели всю таблицу на странице du.narxoz.kz/individual-curriculum/.../registration (Ctrl+A / Ctrl+C) и вставь сюда. Парсер сам достанет коды, предметы, часы, преподавателей и время — и сразу откроет их в твоём Конструкторе А/Б/В!', { iconName: 'zap', compact: true })}
       <div class="field">
         <label>Сырой текст таблицы из DU</label>
-        <textarea class="input mono" name="raw" rows="9" required placeholder="Код&#9;Название&#9;Часы&#9;Преподаватель...&#10;MATH1004-KAZ-5&#9;Математический анализ II&#9;45..."></textarea>
+        <textarea class="input mono" name="raw" rows="8" required placeholder="Код&#9;Название&#9;Часы&#9;Преподаватель...&#10;FIN2001-RUS-1&#9;Корпоративные финансы&#9;45..."></textarea>
       </div>
-      <button type="submit" class="btn btn-primary btn-full">Распарсить и сохранить для всех</button>
+      ${admin ? `
+        <label class="row xs" style="gap:8px;cursor:pointer">
+          <input type="checkbox" name="publish" checked>
+          <span><strong>Опубликовать в общую базу</strong> (увидят все студенты Narxoz Flow)</span>
+        </label>
+      ` : ''}
+      <button type="submit" class="btn btn-primary btn-full">${admin ? 'Распарсить и сохранить' : 'Загрузить мои потоки в Конструктор'}</button>
     </form>
   `, (box, close) => {
     box.querySelector('#du-reg-imp')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const raw = String(new FormData(e.currentTarget).get('raw') || '');
+      const fd = new FormData(e.currentTarget);
+      const raw = String(fd.get('raw') || '');
+      const publish = admin && fd.get('publish') === 'on';
       const parsed = parseDuRegistrationText(raw);
       if (!parsed.length) {
         showToast('Не найдено ни одного потока формата CODE-LANG-N', 'error');
         return;
       }
-      // 1) Сохраняем локально + в Supabase nf4_reg_sections (если таблица поднята)
+      // 1) Сохраняем локально для конструктора студента
       const prev = readJson(LS_CUSTOM_SECS, []);
       const merged = new Map();
       for (const x of prev) merged.set(x.code, x);
       for (const x of parsed) merged.set(x.code, x);
       writeJson(LS_CUSTOM_SECS, [...merged.values()]);
 
-      if (isAuthenticated()) {
+      // 2) Если админ выбрал публикацию — шлём в общую базу Supabase + Банк Преподавателей
+      if (publish && isAuthenticated()) {
         const rows = parsed.map((p) => ({
           code: p.code,
           course_code: p.courseCode,
@@ -202,18 +212,16 @@ function openAdminImportDuSheet(onImported) {
           updated_at: new Date().toISOString(),
         }));
         await sbRest('nf4_reg_sections', { method: 'POST', prefer: 'resolution=merge-duplicates', body: rows }).catch(() => {});
+        const profs = parsed.filter((p) => p.teacher).map((p) => ({
+          name: p.teacher,
+          subjectName: p.name,
+          subjectId: p.courseCode.toLowerCase(),
+        }));
+        await adminBulkAddTeachers(profs);
       }
 
-      // 2) Автоматически докидываем новых преподавателей в каталог
-      const profs = parsed.filter((p) => p.teacher).map((p) => ({
-        name: p.teacher,
-        subjectName: p.name,
-        subjectId: p.courseCode.toLowerCase(),
-      }));
-      await adminBulkAddTeachers(profs);
-
       close();
-      showToast(`Загружено потоков: ${parsed.length}! Преподаватели тоже обновлены.`, 'success');
+      showToast(`Загружено потоков: ${parsed.length}! Теперь выбирай их в Плане А/Б/В.`, 'success');
       if (onImported) onImported();
     });
   });

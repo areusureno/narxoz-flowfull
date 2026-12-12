@@ -8,7 +8,7 @@ function guessSubjectId(text) {
   if (/css1001|алго|java|лаб|программ|code|массив/.test(s)) return 'algo';
   if (/ged1111|этик|письм|эссе|кант|essay|ethics/.test(s)) return 'ethics';
   if (/enl1010|engl|иностран|англий|b1|grammar|ielts|speaking/.test(s)) return 'english';
-  return SUBJECTS[0].id;
+  return 'general';
 }
 
 // Расклеиваем RFC 5545 folded lines (\r\n + space/tab)

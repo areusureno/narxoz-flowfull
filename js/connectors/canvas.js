@@ -86,7 +86,11 @@ async function callCanvasEdge(payload) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) {
-    throw new Error(data.message || data.error || `Canvas Sync HTTP ${res.status}`);
+    const rawMsg = String(data.message || data.error || `Canvas Sync HTTP ${res.status}`);
+    if (res.status === 401 || /invalid access token|unauthorized|unauthenticated/i.test(rawMsg)) {
+      throw new Error('Токен Canvas неверный или истёк — создай новый за 15 сек в Canvas → Аккаунт → Настройки');
+    }
+    throw new Error(rawMsg);
   }
   return data;
 }
@@ -173,7 +177,7 @@ function mergeCanvasApiResponse(data) {
   const doneSet = new Set(db.personal.doneIds || []);
 
   for (const tk of Array.isArray(data.tasks) ? data.tasks : []) {
-    const internalId = courseIdMap.get(String(tk.canvasCourseId)) || matchCourseByCodeOrName(`${tk.courseCode} ${tk.courseName}`);
+    const internalId = courseIdMap.get(String(tk.canvasCourseId)) || matchCourseByCodeOrName(`${tk.courseCode} ${tk.courseName}`) || 'general';
     syncedTasks.push({
       id: tk.id,
       subjectId: internalId,
@@ -201,7 +205,7 @@ function mergeCanvasApiResponse(data) {
   const nonCanvasExams = (db.personal.exams || []).filter((e) => e.source !== 'Canvas');
   const canvasExams = (Array.isArray(data.exams) ? data.exams : []).map((ex) => ({
     ...ex,
-    subjectId: courseIdMap.get(String(ex.canvasCourseId)) || matchCourseByCodeOrName(`${ex.courseCode} ${ex.courseName}`),
+    subjectId: courseIdMap.get(String(ex.canvasCourseId)) || matchCourseByCodeOrName(`${ex.courseCode} ${ex.courseName}`) || 'general',
   }));
   db.personal.exams = [...canvasExams, ...nonCanvasExams];
 
@@ -220,7 +224,7 @@ function mergeCanvasApiResponse(data) {
   if (Array.isArray(data.recentFeedback)) {
     db.personal.recentFeedback = data.recentFeedback.map((fb) => ({
       ...fb,
-      subjectId: courseIdMap.get(String(fb.canvasCourseId)) || matchCourseByCodeOrName(`${fb.courseCode} ${fb.courseName}`),
+      subjectId: courseIdMap.get(String(fb.canvasCourseId)) || matchCourseByCodeOrName(`${fb.courseCode} ${fb.courseName}`) || 'general',
     }));
   }
 
@@ -246,8 +250,12 @@ function mergeCanvasApiResponse(data) {
 }
 
 export async function connectAndSyncCanvas({ token = '', icsUrl = '' } = {}) {
-  const cleanToken = String(token || '').trim();
+  // Очищаем случайные пробелы, переносы строк и кавычки при вставке токена с телефона
+  const cleanToken = String(token || '').replace(/[\s"'<>]+/g, '').trim();
   const cleanIcs = String(icsUrl || '').trim();
+  if (cleanToken && cleanToken.length < 20) {
+    throw new Error('Похоже, токен скопирован не полностью — проверь, что скопировал всю строку из Canvas');
+  }
   const res = await callCanvasEdge({
     action: 'sync',
     canvasBaseUrl: CONFIG.CANVAS_DEFAULT_URL,

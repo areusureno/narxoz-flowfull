@@ -9,10 +9,11 @@ import {
   savePersonalAITopic, deletePersonalAITopic,
   updateSubjectGrade, toggleTaskDone, isTaskDone, rateFlashCard, getFlashState,
   renameCourse, deleteCourse, restoreHiddenCourses, getExamReports,
-  importManyTasks, commitPersonalState,
+  importManyTasks, commitPersonalState, addManualCourse,
 } from '../db.js';
 import { getCourses, getCourseById, getCourseMetrics, calculateCourseScore } from '../courses.js';
 import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet } from '../connectors/canvas.js';
+import { openDuConnectSheet } from '../connectors/du.js';
 import { generateStudyTopicAI, generateCramSheetAI, scanSyllabusAI } from '../ai.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
@@ -479,11 +480,19 @@ function renderCourseDetail(root, courseId, tabArg) {
             </div>
             ${renderHintBox(t('learn.whatIfHint'), { iconName: 'info', compact: true })}
 
-            <!-- Переключатель универсальной схемы оценивания -->
-            <div class="chips">
-              <button type="button" class="chip${simScheme === '2rk' ? ' active' : ''}" data-scheme="2rk">${esc(t('grades.scheme2rk'))}</button>
-              <button type="button" class="chip${simScheme === '1rk' ? ' active' : ''}" data-scheme="1rk">${esc(t('grades.scheme1rk'))}</button>
-              <button type="button" class="chip${simScheme === 'summative' ? ' active' : ''}" data-scheme="summative">${esc(t('grades.schemeSum'))}</button>
+            <!-- Переключатель универсальной схемы оценивания + выбор кредитов -->
+            <div class="row-between" style="flex-wrap:wrap;gap:8px">
+              <div class="chips">
+                <button type="button" class="chip${simScheme === '2rk' ? ' active' : ''}" data-scheme="2rk">${esc(t('grades.scheme2rk'))}</button>
+                <button type="button" class="chip${simScheme === '1rk' ? ' active' : ''}" data-scheme="1rk">${esc(t('grades.scheme1rk'))}</button>
+                <button type="button" class="chip${simScheme === 'summative' ? ' active' : ''}" data-scheme="summative">${esc(t('grades.schemeSum'))}</button>
+              </div>
+              <label class="row xs muted" style="gap:6px">
+                <span>Кредиты:</span>
+                <select class="input mono" id="gr-credits" style="height:32px;width:auto;padding:0 10px;font-size:.78rem">
+                  ${[0, 2, 3, 4, 5, 6, 8, 10].map((cr) => `<option value="${cr}" ${(Number(g.credits ?? course.credits ?? 5) === cr) ? 'selected' : ''}>${cr === 0 ? '0 (Зачёт)' : `${cr} кр.`}</option>`).join('')}
+                </select>
+              </label>
             </div>
 
             ${simScheme === 'summative' ? `
@@ -651,7 +660,7 @@ function renderCourseDetail(root, courseId, tabArg) {
       }));
     });
 
-    // Ползунки What-If и схема оценивания
+    // Ползунки What-If, схема оценивания и кредиты курса
     root.querySelectorAll('[data-scheme]').forEach((b) => {
       b.addEventListener('click', () => {
         simScheme = b.dataset.scheme;
@@ -659,6 +668,15 @@ function renderCourseDetail(root, courseId, tabArg) {
         updateTopGradesBadge();
         paint();
       });
+    });
+    root.querySelector('#gr-credits')?.addEventListener('change', (e) => {
+      const cr = Number(e.currentTarget.value);
+      updateSubjectGrade(course.id, { credits: cr });
+      const cc = (db.personal.customCourses || []).find((x) => x.id === course.id);
+      if (cc) { cc.credits = cr; commitPersonalState(); }
+      updateTopGradesBadge();
+      showToast(cr === 0 ? 'Курс переведён в зачёт (0 кр.)' : `Кредиты обновлены: ${cr} кр.`, 'success');
+      paint();
     });
     root.querySelector('#sl-rk1')?.addEventListener('input', (e) => { simRk1 = Number(e.target.value); paint(); });
     root.querySelector('#sl-rk2')?.addEventListener('input', (e) => { simRk2 = Number(e.target.value); paint(); });
@@ -695,6 +713,55 @@ function renderCourseDetail(root, courseId, tabArg) {
   paint();
 }
 
+function openAddManualCourseSheet(onAdded) {
+  openSheet('➕ Добавить курс вручную', `
+    <form class="stack" id="mc-form">
+      ${renderHintBox('Добавь любую дисциплину (Экономика, Финансы, Право, Маркетинг, ИТ и т.д.), если преподаватель не ведёт курс в Canvas.', { iconName: 'book', compact: true })}
+      <div class="field">
+        <label>Название дисциплины</label>
+        <input class="input" name="name" required placeholder="Напр. Корпоративные финансы">
+      </div>
+      <div class="row" style="gap:10px">
+        <div class="field" style="flex:1">
+          <label>Код курса (опционально)</label>
+          <input class="input mono" name="code" placeholder="Напр. FIN2001">
+        </div>
+        <div class="field" style="flex:1">
+          <label>Кредиты</label>
+          <select class="input" name="credits">
+            ${[5, 6, 3, 4, 2, 8, 10, 0].map((cr) => `<option value="${cr}">${cr === 0 ? '0 (Зачёт)' : `${cr} кредитов`}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>Схема оценивания</label>
+        <select class="input" name="scheme">
+          <option value="2rk">2 рубежки + Final (30 / 30 / 40)</option>
+          <option value="1rk">1 рубежка + Final (60 / 40)</option>
+          <option value="summative">Суммативная (100%)</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Добавить курс</button>
+    </form>
+  `, (box, close) => {
+    box.querySelector('#mc-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.currentTarget);
+      const id = addManualCourse({
+        name: String(fd.get('name') || ''),
+        code: String(fd.get('code') || ''),
+        credits: Number(fd.get('credits')),
+        gradingScheme: String(fd.get('scheme') || '2rk'),
+      });
+      if (!id) return;
+      updateTopGradesBadge();
+      close();
+      showToast('Курс добавлен!', 'success');
+      if (onAdded) onAdded(id);
+    });
+  });
+}
+
 export async function renderLearn(root, courseId = null, subArg = null) {
   if (courseId) {
     await ensureTopicsLoaded(courseId);
@@ -722,48 +789,69 @@ export async function renderLearn(root, courseId = null, subArg = null) {
       </div>
       <div class="row" style="gap:7px;flex-wrap:wrap">
         ${hiddenCount ? `<button type="button" class="btn btn-xs btn-soft" id="lr-restore">${icon('rotate', 13)} ${esc(t('learn.restoreCourses'))} (${hiddenCount})</button>` : ''}
+        <button type="button" class="btn btn-sm btn-soft" id="lr-add-manual">${icon('plus', 14)} Добавить курс</button>
         <button type="button" class="btn btn-sm btn-primary" id="lr-sync">${icon('rotate', 14)} ${esc(t('learn.syncAll'))}</button>
       </div>
     </div>
 
-    ${renderHintBox('Нажми ✏️ или 🗑 на любой карточке, если парсер ошибся в названии или ты сменил дисциплину. Кнопка «Обновить Canvas» перепарсит всё заново.', { iconName: 'info', compact: true })}
+    ${courses.length ? `
+      ${renderHintBox('Нажми ✏️ или 🗑 на любой карточке, если парсер ошибся в названии или ты сменил дисциплину. Кнопка «Обновить Canvas» перепарсит всё заново.', { iconName: 'info', compact: true })}
 
-    <div class="subjects-grid">
-      ${courses.map((c) => {
-        const m = getCourseMetrics(c.id);
-        const pct = m.score.currentPct ?? m.score.total;
-        return `<article class="course-card" style="--sub-color:${c.color}">
-          <div class="row-between" style="align-items:flex-start;gap:10px">
-            <a href="#learn/${encodeURIComponent(c.id)}" style="flex:1;min-width:0">
-              <div class="row" style="gap:6px;flex-wrap:wrap">
-                <span class="badge badge-soft mono">${esc(c.code || 'COURSE')}</span>
-                <span class="badge badge-soft">${c.credits || 5} кр.</span>
-              </div>
-              <h3 style="margin-top:8px;font-size:1.03rem">${esc(c.name)}</h3>
-              <div class="xs muted" style="margin-top:5px">
-                ДЗ: <strong>${m.tasks.open.length}</strong> · Файлов: <strong>${m.materials.length}</strong>
-              </div>
-            </a>
-            ${renderRingSVG({
-              pct,
-              size: 54,
-              stroke: 5,
-              color: pct >= 70 ? 'var(--green)' : pct >= 50 ? 'var(--amber)' : 'var(--crimson)',
-              label: m.score.currentPct !== null ? `${Math.round(m.score.currentPct)}%` : `${Math.round(pct)}*`,
-            })}
-          </div>
-          <div class="row-between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);gap:6px">
-            <a class="btn btn-xs btn-soft" href="#learn/${encodeURIComponent(c.id)}/grades">${icon('award', 13)} Оценки</a>
-            <a class="btn btn-xs btn-soft" href="#learn/${encodeURIComponent(c.id)}/files">${icon('folder', 13)} Файлы</a>
-            <div class="row" style="gap:4px">
-              <button type="button" class="btn btn-xs btn-ghost" data-lr-rename="${esc(c.id)}" title="${esc(t('learn.rename'))}">${icon('edit', 13)}</button>
-              <button type="button" class="btn btn-xs btn-ghost" data-lr-del="${esc(c.id)}" title="${esc(t('learn.delete'))}">${icon('trash', 13)}</button>
+      <div class="subjects-grid">
+        ${courses.map((c) => {
+          const m = getCourseMetrics(c.id);
+          const pct = m.score.currentPct ?? m.score.total;
+          return `<article class="course-card" style="--sub-color:${c.color}">
+            <div class="row-between" style="align-items:flex-start;gap:10px">
+              <a href="#learn/${encodeURIComponent(c.id)}" style="flex:1;min-width:0">
+                <div class="row" style="gap:6px;flex-wrap:wrap">
+                  <span class="badge badge-soft mono">${esc(c.code || 'COURSE')}</span>
+                  <span class="badge badge-soft">${c.credits === 0 ? 'Зачёт' : `${c.credits || 5} кр.`}</span>
+                </div>
+                <h3 style="margin-top:8px;font-size:1.03rem">${esc(c.name)}</h3>
+                <div class="xs muted" style="margin-top:5px">
+                  ДЗ: <strong>${m.tasks.open.length}</strong> · Файлов: <strong>${m.materials.length}</strong>
+                </div>
+              </a>
+              ${renderRingSVG({
+                pct,
+                size: 54,
+                stroke: 5,
+                color: pct >= 70 ? 'var(--green)' : pct >= 50 ? 'var(--amber)' : 'var(--crimson)',
+                label: m.score.currentPct !== null ? `${Math.round(m.score.currentPct)}%` : `${Math.round(pct)}*`,
+              })}
             </div>
-          </div>
-        </article>`;
-      }).join('')}
-    </div>
+            <div class="row-between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);gap:6px">
+              <a class="btn btn-xs btn-soft" href="#learn/${encodeURIComponent(c.id)}/grades">${icon('award', 13)} Оценки</a>
+              <a class="btn btn-xs btn-soft" href="#learn/${encodeURIComponent(c.id)}/files">${icon('folder', 13)} Файлы</a>
+              <div class="row" style="gap:4px">
+                <button type="button" class="btn btn-xs btn-ghost" data-lr-rename="${esc(c.id)}" title="${esc(t('learn.rename'))}">${icon('edit', 13)}</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-lr-del="${esc(c.id)}" title="${esc(t('learn.delete'))}">${icon('trash', 13)}</button>
+              </div>
+            </div>
+          </article>`;
+        }).join('')}
+      </div>
+    ` : `
+      <section class="card empty-box stack-sm" style="padding:28px 18px">
+        <div style="font-size:2rem">📚</div>
+        <h3>Твои курсы появятся здесь</h3>
+        <p class="sm muted" style="max-width:460px;margin:0 auto">
+          На старте список пуст — никаких чужих предметов. Подключи Canvas LMS или AIS DU, чтобы загрузить свои реальные дисциплины, оценки и файлы, либо добавь курс вручную.
+        </p>
+        <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap;margin-top:6px">
+          <button type="button" class="btn btn-sm btn-primary" id="lr-empty-canvas">${icon('link', 14)} Подключить Canvas LMS</button>
+          <button type="button" class="btn btn-sm btn-soft" id="lr-empty-du">${icon('zap', 14)} Синхронизировать DU</button>
+          <button type="button" class="btn btn-sm btn-soft" id="lr-empty-manual">${icon('plus', 14)} Добавить вручную</button>
+        </div>
+      </section>
+    `}
   </div>`;
+
+  root.querySelector('#lr-add-manual')?.addEventListener('click', () => openAddManualCourseSheet(() => renderLearn(root)));
+  root.querySelector('#lr-empty-manual')?.addEventListener('click', () => openAddManualCourseSheet(() => renderLearn(root)));
+  root.querySelector('#lr-empty-canvas')?.addEventListener('click', () => openCanvasConnectSheet(() => { updateTopGradesBadge(); renderLearn(root); }));
+  root.querySelector('#lr-empty-du')?.addEventListener('click', () => openDuConnectSheet(() => { updateTopGradesBadge(); renderLearn(root); }));
 
   root.querySelector('#lr-restore')?.addEventListener('click', () => {
     restoreHiddenCourses();

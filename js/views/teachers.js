@@ -25,16 +25,23 @@ function openAddReportSheet(onDone) {
   const courses = getCourses();
   const profs = getAllTeachers();
   const publicTag = getPublicAuthorTag();
+  const suggestedSubjects = [...new Set([
+    ...courses.map((c) => c.name),
+    ...profs.map((p) => p.subjectName).filter(Boolean),
+    'Микроэкономика', 'Макроэкономика', 'Финансы', 'Бухгалтерский учёт',
+    'Основы права', 'Менеджмент', 'Маркетинг', 'Статистика', 'История Казахстана',
+  ])];
 
   openSheet(t('teachers.addReport'), `
     <form class="stack" id="er-form">
-      ${renderHintBox(`Напиши сюда, какие вопросы и задачи реально попались на сессии или РК! Публикуется анонимно как «${publicTag}».`, { iconName: 'shield', compact: true })}
+      ${renderHintBox(`Напиши сюда, какие вопросы и задачи реально попались на сессии или РК! Подходит любой предмет любой специальности. Публикуется анонимно как «${publicTag}».`, { iconName: 'shield', compact: true })}
       <div class="row" style="gap:10px">
         <div class="field" style="flex:1">
           <label>Предмет</label>
-          <select class="input" name="subjectId">
-            ${courses.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}
-          </select>
+          <input class="input" name="subjectName" list="er-sub-list" required placeholder="Напр. Микроэкономика, Право, Матан II…">
+          <datalist id="er-sub-list">
+            ${suggestedSubjects.map((nm) => `<option value="${esc(nm)}"></option>`).join('')}
+          </datalist>
         </div>
         <div class="field" style="flex:1">
           <label>Тип экзамена</label>
@@ -55,7 +62,7 @@ function openAddReportSheet(onDone) {
       </div>
       <div class="field">
         <label>Что реально спрашивали на РК / сессии (каждый вопрос с новой строки)</label>
-        <textarea class="input" name="questions" rows="4" required placeholder="1. Найти обратную матрицу 3x3&#10;2. Сортировка массива в Java&#10;3. Теорема Крамера"></textarea>
+        <textarea class="input" name="questions" rows="4" required placeholder="1. Основные понятия и кейс по теме&#10;2. Расчётная задача&#10;3. Вопрос с подвохом на тесте"></textarea>
       </div>
       <div class="field">
         <label>Совет другим студентам</label>
@@ -69,9 +76,12 @@ function openAddReportSheet(onDone) {
       const fd = new FormData(e.currentTarget);
       const questions = String(fd.get('questions') || '').split('\n').map((x) => x.trim()).filter(Boolean);
       if (!questions.length) { showToast('Укажи хотя бы 1 вопрос', 'error'); return; }
+      const rawSub = String(fd.get('subjectName') || '').trim();
+      const matchedCourse = courses.find((c) => c.name.toLowerCase() === rawSub.toLowerCase());
+      const subjectId = matchedCourse ? matchedCourse.id : (rawSub || 'general');
       try {
         await addExamReport({
-          subjectId: String(fd.get('subjectId')),
+          subjectId,
           teacherName: String(fd.get('teacherName') || '').trim(),
           examType: String(fd.get('examType') || 'rk1'),
           format: 'mixed',
