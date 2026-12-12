@@ -630,7 +630,7 @@ export async function renderLearn(root, courseId = null, subArg = null) {
       ${courses.map((c) => {
         const m = getCourseMetrics(c.id);
         const pct = m.score.currentPct ?? m.score.total;
-        return `<article class="course-card" style="border-top:3px solid ${c.color}">
+        return `<article class="course-card" style="--sub-color:${c.color}">
           <div class="row-between" style="align-items:flex-start;gap:10px">
             <a href="#learn/${encodeURIComponent(c.id)}" style="flex:1;min-width:0">
               <div class="row" style="gap:6px;flex-wrap:wrap">

@@ -19,7 +19,9 @@ import {
   esc, formatDue, isBurningTask, showToast, openSheet, closeSheet,
   renderRingSVG, renderHintBox,
 } from '../ui.js';
-import { openGradesDrawer, updateTopGradesBadge } from '../widgets/grades-drawer.js';
+import { openGradesDrawer, updateTopGradesBadge, openWrappedSheet } from '../widgets/grades-drawer.js';
+import { openFloatingAI } from '../widgets/fab-dock.js';
+import { CONFIG } from '../config.js';
 import { haptic } from '../telegram.js';
 
 let selectedDay = (() => {
@@ -307,56 +309,110 @@ export function renderToday(root) {
       </div>
 
       <div class="bento-grid">
-        <!-- Левая колонка: Расписание пар -->
-        <section class="card stack-sm">
-          <div class="row-between" style="flex-wrap:wrap;gap:8px">
-            <h2 class="row" style="gap:7px">${icon('calendar', 18)} ${esc(t('today.schedule'))}</h2>
-            <div class="row" style="gap:6px">
-              <button type="button" class="btn btn-xs btn-soft" id="td-add-lesson">${icon('plus', 13)} ${esc(t('today.addLesson'))}</button>
-            </div>
-          </div>
-
-          <div class="day-bar">
-            ${DAYS.map((d) => `
-              <button type="button" class="day-pill${selectedDay === d.id ? ' active' : ''}" data-day="${d.id}">
-                <span>${esc(dayLabel(d))}</span>
-              </button>
-            `).join('')}
-          </div>
-
-          ${dayLessons.length ? `
-            <div class="stack-xs">
-              ${dayLessons.map((l) => {
-                const c = getCourseById(l.subjectId);
-                return `<div class="lesson-card" data-edit-lesson="${esc(l.id)}" style="cursor:pointer">
-                  <div class="lesson-time mono">
-                    <strong>${esc(l.start)}</strong>
-                    <span class="xs muted">${esc(l.end)}</span>
-                  </div>
-                  <div style="flex:1;min-width:0">
-                    <div class="row" style="gap:6px;flex-wrap:wrap">
-                      <span class="dot" style="background:${c?.color || 'var(--crimson)'}"></span>
-                      <strong style="font-size:.94rem">${esc(c?.name || l.subjectId)}</strong>
-                    </div>
-                    <div class="xs muted" style="margin-top:3px">
-                      ${l.room ? `${icon('mapPin', 12)} ${esc(l.room)} · ` : ''}${esc(l.type || 'Пара')}
-                    </div>
-                  </div>
-                  <span class="muted">${icon('edit', 14)}</span>
-                </div>`;
-              }).join('')}
-            </div>
-          ` : `
-            <div class="empty-box">
-              <strong>${esc(t('today.noLessons'))}</strong>
-              <p class="xs muted" style="margin-top:4px">${esc(t('today.noLessonsSub'))}</p>
-              <div class="row" style="justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap">
-                <button type="button" class="btn btn-xs btn-primary" id="td-empty-du">${icon('zap', 13)} ${esc(t('today.syncSchedule'))}</button>
-                <button type="button" class="btn btn-xs btn-soft" id="td-empty-add">${icon('plus', 13)} ${esc(t('today.addLesson'))}</button>
+        <!-- Левая колонка: Расписание пар + Пульт студента (Спасатель стипендии, DU статус, быстрые действия) -->
+        <div class="stack">
+          <section class="card stack-sm">
+            <div class="row-between" style="flex-wrap:wrap;gap:8px">
+              <h2 class="row" style="gap:7px">${icon('calendar', 18)} ${esc(t('today.schedule'))}</h2>
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn btn-xs btn-soft" id="td-add-lesson">${icon('plus', 13)} ${esc(t('today.addLesson'))}</button>
               </div>
             </div>
-          `}
-        </section>
+
+            <div class="day-bar">
+              ${DAYS.map((d) => `
+                <button type="button" class="day-pill${selectedDay === d.id ? ' active' : ''}" data-day="${d.id}">
+                  <span>${esc(dayLabel(d))}</span>
+                </button>
+              `).join('')}
+            </div>
+
+            ${dayLessons.length ? `
+              <div class="stack-xs">
+                ${dayLessons.map((l) => {
+                  const c = getCourseById(l.subjectId);
+                  return `<div class="lesson-card" data-edit-lesson="${esc(l.id)}" style="cursor:pointer">
+                    <div class="lesson-time mono">
+                      <strong>${esc(l.start)}</strong>
+                      <span class="xs muted">${esc(l.end)}</span>
+                    </div>
+                    <div style="flex:1;min-width:0">
+                      <div class="row" style="gap:6px;flex-wrap:wrap">
+                        <span class="dot" style="background:${c?.color || 'var(--crimson)'}"></span>
+                        <strong style="font-size:.94rem">${esc(c?.name || l.subjectId)}</strong>
+                      </div>
+                      <div class="xs muted" style="margin-top:3px">
+                        ${l.room ? `${icon('mapPin', 12)} ${esc(l.room)} · ` : ''}${esc(l.type || 'Пара')}
+                      </div>
+                    </div>
+                    <span class="muted">${icon('edit', 14)}</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            ` : `
+              <div class="empty-box">
+                <strong>${esc(t('today.noLessons'))}</strong>
+                <p class="xs muted" style="margin-top:4px">${esc(t('today.noLessonsSub'))}</p>
+                <div class="row" style="justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap">
+                  <button type="button" class="btn btn-xs btn-primary" id="td-empty-du">${icon('zap', 13)} ${esc(t('today.syncSchedule'))}</button>
+                  <button type="button" class="btn btn-xs btn-soft" id="td-empty-add">${icon('plus', 13)} ${esc(t('today.addLesson'))}</button>
+                </div>
+              </div>
+            `}
+          </section>
+
+          <!-- Пульт студента (заполняет левую колонку: Спасатель стипендии + DU статус + 1-клик действия) -->
+          <section class="card stack-sm">
+            <div class="row-between" style="flex-wrap:wrap;gap:6px">
+              <h3 class="row" style="gap:6px">${icon('zap', 16)} Пульт студента</h3>
+              <a class="badge badge-soft mono" href="#reg" id="td-du-badge">
+                <span class="du-dot up" id="td-du-dot" style="width:7px;height:7px"></span>
+                <span id="td-du-txt">DU проверка…</span>
+              </a>
+            </div>
+
+            ${(() => {
+              const riskMetric = metrics.slice().sort((a, b) => (a.score.currentPct ?? a.score.total) - (b.score.currentPct ?? b.score.total))[0];
+              if (!riskMetric) return '';
+              const sc = riskMetric.score;
+              const pct = Math.round(sc.currentPct ?? sc.total);
+              const req70 = sc.targets?.scholarship;
+              const msg = sc.scheme === 'summative'
+                ? (pct >= 70 ? `Все курсы в зоне стипендии ≥ 70% ✓` : `${riskMetric.course.short}: сейчас ${pct}% — нужно ≥ 70%`)
+                : sc.failedAdmission
+                  ? `⚠️ ${riskMetric.course.short}: риск недопуска (${sc.admission.toFixed(0)}%)`
+                  : (req70 && req70 > 50 && req70 !== Infinity)
+                    ? `🛡 ${riskMetric.course.short}: для стипендии (70%) на Final нужно ≥ ${req70}`
+                    : `✅ Стипендия под контролем (${riskMetric.course.short}: ${pct}%)`;
+              return `<a class="rk-mini-row" href="#learn/${encodeURIComponent(riskMetric.course.id)}/grades">
+                <div style="flex:1;min-width:0">
+                  <div class="xs muted">Спасатель стипендии</div>
+                  <strong style="font-size:.86rem">${esc(msg)}</strong>
+                </div>
+                <span class="muted">${icon('chevronRight', 15)}</span>
+              </a>`;
+            })()}
+
+            <div class="campus-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+              <a class="campus-tile" href="#reg/cheat">
+                <strong style="font-size:.84rem">📋 Шпаргалка дня Х</strong>
+                <span class="xs muted">План А / Б / В · 1 клик</span>
+              </a>
+              <a class="campus-tile" href="#reg/chats">
+                <strong style="font-size:.84rem">💬 Чаты потоков</strong>
+                <span class="xs muted">Статус пары и домашки</span>
+              </a>
+              <button type="button" class="campus-tile" id="td-ai-email" style="text-align:left">
+                <strong style="font-size:.84rem">✉️ Письмо преподу</strong>
+                <span class="xs muted">AI напишет RU / KZ / EN</span>
+              </button>
+              <button type="button" class="campus-tile" id="td-wrapped-btn" style="text-align:left">
+                <strong style="font-size:.84rem">🎓 Semester Wrapped</strong>
+                <span class="xs muted">Карточка итогов семестра</span>
+              </button>
+            </div>
+          </section>
+        </div>
 
         <!-- Правая колонка: Горящие ДЗ Canvas (строго по дате) + Экзамены -->
         <div class="stack">
@@ -505,6 +561,21 @@ export function renderToday(root) {
     root.querySelector('#kpi-hot-btn')?.addEventListener('click', () => { location.hash = '#tasks'; });
     root.querySelector('#kpi-gpa-btn')?.addEventListener('click', () => openGradesDrawer());
     root.querySelector('#td-open-grades-drawer')?.addEventListener('click', () => openGradesDrawer());
+    root.querySelector('#td-wrapped-btn')?.addEventListener('click', () => openWrappedSheet());
+    root.querySelector('#td-ai-email')?.addEventListener('click', () => {
+      openFloatingAI('Напиши вежливое короткое письмо преподавателю Narxoz (на русском/казахском/английском — уточни какой) по поводу сдачи задания или пропуска пары.');
+    });
+
+    // Быстрая проверка статуса DU для бейджа на Пульте студента
+    fetch(CONFIG.DU_STATUS_API, { cache: 'no-store' })
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => {
+        const dot = root.querySelector('#td-du-dot');
+        const txt = root.querySelector('#td-du-txt');
+        if (!dot || !txt || !d) return;
+        dot.className = `du-dot ${d.status === 'up' ? 'up' : d.status === 'slow' ? 'slow' : 'down'}`;
+        txt.textContent = d.status === 'up' ? `DU · ${d.latencyMs}мс` : d.status === 'slow' ? `DU медл.` : 'DU лежит';
+      }).catch(() => {});
 
     root.querySelectorAll('[data-day]').forEach((btn) => {
       btn.addEventListener('click', () => {

@@ -1,4 +1,4 @@
-const CACHE = 'narxoz-flow-v13';
+const CACHE = 'narxoz-flow-v14';
 const ASSETS = [
   './',
   './index.html',

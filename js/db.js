@@ -240,10 +240,13 @@ export async function initDB() {
   db.session = read(LS.session, null);
   const savedProfile = read(LS.profile, null);
   const tgUser = getTelegramUser();
+  const cleanGroup = savedProfile?.groupCode && !/IT-1/i.test(savedProfile.groupCode)
+    ? savedProfile.groupCode
+    : CONFIG.DEFAULT_GROUP;
   db.profile = {
     displayName: savedProfile?.displayName || tgUser?.displayName || 'Студент',
     major: savedProfile?.major || CONFIG.DEFAULT_MAJOR,
-    groupCode: savedProfile?.groupCode || CONFIG.DEFAULT_GROUP,
+    groupCode: cleanGroup,
     role: 'student', // Роль админа ВСЕГДА подтверждается только с сервера Supabase!
     email: savedProfile?.email || '',
   };

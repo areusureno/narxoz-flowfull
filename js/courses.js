@@ -11,6 +11,35 @@ import { calculateUniversalCourseScore } from './grades-math.js';
 
 const DYNAMIC_PALETTE = ['#D41333', '#2563EB', '#7C3AED', '#0D9488', '#EA580C', '#059669', '#DB2777', '#4F46E5'];
 
+const HUMAN_COURSE_MAP = {
+  MATH1001: { name: 'Линейная алгебра', short: 'Линал' },
+  MATH1002: { name: 'Математический анализ I', short: 'Матан I' },
+  MATH1003: { name: 'Дискретная математика', short: 'Дискретка' },
+  MATH1004: { name: 'Математический анализ II', short: 'Матан II' },
+  CSS1001: { name: 'Алгоритмизация и программирование', short: 'АиП' },
+  CSS1002: { name: 'Объектно-ориентированное программирование', short: 'ООП' },
+  GED1111: { name: 'Этические принципы и письмо', short: 'Этика' },
+  ENL1010: { name: 'Иностранный язык', short: 'Иностранный язык' },
+  ICT1214: { name: 'Информационно-коммуникационные технологии', short: 'ИКТ' },
+};
+
+function looksLikeCodeOnly(str) {
+  return /^[0-9:]*[A-Z]{2,5}\d{3,4}(-[A-Z]{2,5}-\d+)?$/i.test(String(str || '').trim());
+}
+
+export function resolveHumanCourseTitle(codeOrName, fallbackName = '') {
+  const base = baseCourseCode(codeOrName || fallbackName);
+  const mapped = HUMAN_COURSE_MAP[base];
+  const raw = String(fallbackName || codeOrName || '').trim();
+  if (mapped) {
+    // Если исходное имя — просто код (как в Canvas Narxoz), подставляем человеческое название
+    const useName = (!raw || looksLikeCodeOnly(raw)) ? mapped.name : raw;
+    return { name: useName, short: mapped.short };
+  }
+  const clean = raw || base || 'Дисциплина';
+  return { name: clean, short: clean.length > 20 ? `${clean.slice(0, 18)}…` : clean };
+}
+
 function normalizeCode(str) {
   return String(str || '').toUpperCase().replace(/^20\d{4}:/, '').trim();
 }
@@ -50,11 +79,14 @@ export function getCourses({ includeHidden = false } = {}) {
       const id = incoming.id || builtin?.id || `course-${inCode.toLowerCase() || i}`;
       if (result.some((x) => x.id === id)) continue;
 
+      const normCode = normalizeCode(incoming.code || builtin?.code || 'COURSE');
+      const human = resolveHumanCourseTitle(normCode, incoming.name || builtin?.name || '');
+
       result.push({
         id,
-        code: normalizeCode(incoming.code || builtin?.code || 'COURSE'),
-        name: String(incoming.name || builtin?.name || '').trim(),
-        short: String(incoming.short || builtin?.short || incoming.name).trim().slice(0, 18),
+        code: normCode,
+        name: human.name,
+        short: human.short,
         icon: incoming.icon || builtin?.icon || 'book',
         color: incoming.color || builtin?.color || DYNAMIC_PALETTE[result.length % DYNAMIC_PALETTE.length],
         credits: Number(incoming.credits) || builtin?.credits || 5,

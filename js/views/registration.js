@@ -12,7 +12,7 @@ import {
   db, saveRegPlan, toggleHideRegSubject, adminBulkAddTeachers,
   getPublicAuthorTag, getFreshAccessToken, isAuthenticated,
 } from '../db.js';
-import { getCourses } from '../courses.js';
+import { getCourses, resolveHumanCourseTitle } from '../courses.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 import { esc, showToast, openSheet, renderHintBox } from '../ui.js';
@@ -319,20 +319,26 @@ export async function renderRegistration(root, tabArg = null, roomArg = null) {
   const planSections = planCodes.map((c) => allSections.find((x) => x.code === c)).filter(Boolean);
   const conflicts = findConflicts(planSections);
 
-  // Доступные чаты потоков (автоматически из синхронизированных курсов студента + выбранных планов)
+  // Доступные чаты потоков (название предмета + код потока, БЕЗ дублирования кода!)
   const myCourses = getCourses();
   const myRoomsMap = new Map();
   for (const c of myCourses) {
     const roomCode = c.code || c.id;
-    myRoomsMap.set(roomCode, { code: roomCode, title: `${c.short || c.name} · ${roomCode}`, color: c.color });
+    const human = resolveHumanCourseTitle(roomCode, c.name);
+    const label = human.short.toLowerCase() === roomCode.toLowerCase()
+      ? roomCode
+      : `${human.short} · ${roomCode}`;
+    myRoomsMap.set(roomCode, { code: roomCode, name: human.name, title: label, color: c.color });
   }
   for (const sec of planSections) {
     if (!myRoomsMap.has(sec.code)) {
-      myRoomsMap.set(sec.code, { code: sec.code, title: `${sec.name.slice(0, 22)} · ${sec.code}`, color: '#D41333' });
+      const human = resolveHumanCourseTitle(sec.code, sec.name);
+      myRoomsMap.set(sec.code, { code: sec.code, name: human.name, title: `${human.short} · ${sec.code}`, color: '#D41333' });
     }
   }
   const myRooms = [...myRoomsMap.values()];
   if (!activeStreamRoom && myRooms.length) activeStreamRoom = myRooms[0].code;
+  const activeRoomObj = myRooms.find((r) => r.code === activeStreamRoom) || { code: activeStreamRoom, name: resolveHumanCourseTitle(activeStreamRoom).name };
 
   // Загружаем сообщения активной комнаты чата потока
   let chatMessages = [];
@@ -574,9 +580,19 @@ export async function renderRegistration(root, tabArg = null, roomArg = null) {
             <div class="row-between" style="flex-wrap:wrap;gap:6px">
               <div>
                 <span class="badge badge-green">Вы добавлены в чат</span>
-                <h3 style="margin-top:4px">💬 ${esc(activeStreamRoom)}</h3>
+                <h3 style="margin-top:4px">💬 ${esc(activeRoomObj.name)} <span class="xs muted mono">(${esc(activeStreamRoom)})</span></h3>
               </div>
               <button type="button" class="btn btn-xs btn-soft" id="sc-refresh">${icon('rotate', 13)} Обновить</button>
+            </div>
+
+            <!-- Быстрые кнопки крауд-статуса пары в 1 клик -->
+            <div class="chips">
+              ${[
+                '⏰ Препод опаздывает на пару',
+                '🚪 Аудиторию поменяли (уточняю номер)',
+                '📋 Сегодня отмечают посещаемость!',
+                '📝 Препод дал устную домашку на паре',
+              ].map((st) => `<button type="button" class="chip" data-sc-quick="${esc(st)}" style="min-height:28px;font-size:.74rem">${esc(st)}</button>`).join('')}
             </div>
 
             <div class="stream-chat-box" id="sc-msgs">
@@ -588,11 +604,11 @@ export async function renderRegistration(root, tabArg = null, roomArg = null) {
                   </div>
                   <div>${esc(m.text)}</div>
                 </div>
-              `).join('') : `<div class="center xs muted" style="padding:26px 0">Сообщений в чате ${esc(activeStreamRoom)} пока нет — напиши про пару, аудиторию или устную домашку!</div>`}
+              `).join('') : `<div class="center xs muted" style="padding:26px 0">Сообщений в чате ${esc(activeRoomObj.name)} (${esc(activeStreamRoom)}) пока нет — нажми быструю кнопку выше или напиши первым!</div>`}
             </div>
 
             <form class="row" style="gap:8px" id="sc-form">
-              <input class="input" name="text" required placeholder="Написать в поток ${esc(activeStreamRoom)}…" style="flex:1">
+              <input class="input" name="text" required placeholder="Написать в ${esc(activeRoomObj.name)}…" style="flex:1">
               <button type="submit" class="btn btn-sm btn-primary">${icon('send', 14)}</button>
             </form>
           </section>
@@ -674,17 +690,14 @@ export async function renderRegistration(root, tabArg = null, roomArg = null) {
   const scBox = root.querySelector('#sc-msgs');
   if (scBox) scBox.scrollTop = scBox.scrollHeight;
 
-  root.querySelector('#sc-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = e.currentTarget.elements.text;
-    const text = String(input.value || '').trim();
-    if (!text) return;
-    input.value = '';
+  const sendStreamMsg = async (text) => {
+    const clean = String(text || '').trim();
+    if (!clean) return;
     const msg = {
       id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       room_code: activeStreamRoom,
       author_name: getPublicAuthorTag(),
-      text,
+      text: clean,
       created_at: new Date().toISOString(),
     };
     const cache = readJson(LS_CHATS, {});
@@ -698,5 +711,21 @@ export async function renderRegistration(root, tabArg = null, roomArg = null) {
       }).catch(() => {});
     }
     renderRegistration(root, 'chats', activeStreamRoom);
+  };
+
+  root.querySelectorAll('[data-sc-quick]').forEach((b) => {
+    b.addEventListener('click', () => {
+      haptic('light');
+      sendStreamMsg(b.dataset.scQuick);
+    });
+  });
+
+  root.querySelector('#sc-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = e.currentTarget.elements.text;
+    const text = String(input.value || '').trim();
+    if (!text) return;
+    input.value = '';
+    await sendStreamMsg(text);
   });
 }
