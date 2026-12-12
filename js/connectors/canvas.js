@@ -254,11 +254,37 @@ export async function connectAndSyncCanvas({ token = '', icsUrl = '' } = {}) {
     save: isAuthenticated(),
   });
 
-  // Если гость ИЛИ синхронизация шла через локальный прокси — сохраняем локально в браузере для 1-клик обновления
+  // Если гость ИЛИ синхронизация шла через локальный/Vercel прокси — сохраняем локально для 1-клик обновления
   if ((!isAuthenticated() || !res.savedToCloud) && (cleanToken || cleanIcs)) {
     writeLocalCreds({ token: cleanToken, icsUrl: cleanIcs });
   } else if (isAuthenticated() && res.savedToCloud) {
     writeLocalCreds(null); // токен безопасно лежит в Supabase RLS, в localStorage не дублируем
+  }
+
+  // Также сохраняем токен в nf2_integrations (RLS own-row) при синхроне через Vercel,
+  // чтобы Telegram-радар оценок и дедлайнов работал автоматически в фоне!
+  if (isAuthenticated() && !res.savedToCloud && (cleanToken || cleanIcs) && db.session?.user?.id) {
+    const jwt = await getFreshAccessToken();
+    if (jwt && CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY) {
+      const body = {
+        user_id: db.session.user.id,
+        canvas_base_url: CONFIG.CANVAS_DEFAULT_URL,
+        canvas_last_sync: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      if (cleanToken) body.canvas_token = cleanToken;
+      if (cleanIcs) body.canvas_ics_url = cleanIcs;
+      fetch(`${CONFIG.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/nf2_integrations?on_conflict=user_id`, {
+        method: 'POST',
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${jwt}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify(body),
+      }).catch(() => {});
+    }
   }
 
   if (res.mode === 'api') {
@@ -291,6 +317,18 @@ export async function disconnectCanvas() {
   writeLocalCreds(null);
   if (isAuthenticated()) {
     await callCanvasEdge({ action: 'disconnect' }).catch(() => {});
+    const jwt = await getFreshAccessToken();
+    if (jwt && db.session?.user?.id && CONFIG.SUPABASE_URL) {
+      fetch(`${CONFIG.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/nf2_integrations?user_id=eq.${encodeURIComponent(db.session.user.id)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${jwt}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ canvas_token: '', canvas_ics_url: '', updated_at: new Date().toISOString() }),
+      }).catch(() => {});
+    }
   }
   db.personal.syncMeta = {
     ...(db.personal.syncMeta || {}),

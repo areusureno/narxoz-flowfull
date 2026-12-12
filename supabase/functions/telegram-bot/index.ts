@@ -1,12 +1,14 @@
-// Supabase Edge Function: Telegram-бот Narxoz Flow 4.0 (@narxozflow_bot)
-// Возможности 2.0:
-//   - Команды в личке и ГРУППОВЫХ чатах: /today, /deadlines, /gpa, /du, /start NF-XXXXXX
+// Supabase Edge Function: Telegram-бот Narxoz Flow 4.1 (@narxozflow_bot)
+// Возможности:
+//   - GET ?status=1 -> безопасная диагностика (без утечки токенов)
+//   - GET/POST ?setup=1 -> 1-клик авто-настройка Telegram Webhook, меню команд и кнопки Mini App!
+//   - Команды в личке и ГРУППОВЫХ чатах: /today, /tomorrow, /deadlines, /gpa, /du, /start NF-XXXXXX
 //   - Фото доски / текст с #конспект -> AI-конспект прямо в Narxoz Flow
 //   - Голосовые заметки (voice) -> Gemini расшифровывает и сохраняет задачу/дедлайн в Narxoz Flow!
 //   - POST ?cron=morning  -> утренний брифинг (пары + горящие ДЗ)
-//   - POST ?cron=evening  -> вечерний «Умный будильник» (во сколько завтра первая пара + горящие ДЗ)
-//   - POST ?cron=radar    -> Grade & Deadline Radar (пуш при новой оценке, отзыве или переносе дедлайна Canvas!)
-//   - POST ?cron=du-ping  -> DU Up-Detector (быстрый пинг du.narxoz.kz + пуш когда DU оживает!)
+//   - POST ?cron=evening  -> вечерний «Умный будильник» (пары завтра + горящие ДЗ)
+//   - POST ?cron=radar    -> Grade & Deadline Radar (пуш при новой оценке или переносе дедлайна Canvas!)
+//   - POST ?cron=du-ping  -> DU Up-Detector (пинг du.narxoz.kz + пуш когда DU оживает!)
 
 const ALMATY_OFFSET_MS = 5 * 60 * 60 * 1000;
 const SUBJECT_NAMES: Record<string, string> = {
@@ -16,15 +18,40 @@ const SUBJECT_NAMES: Record<string, string> = {
   ethics: 'Этика и письмо',
   english: 'Иностранный язык',
 };
+const CODE_HUMAN_NAMES: Record<string, string> = {
+  MATH1001: 'Математический анализ I',
+  MATH1002: 'Линейная алгебра',
+  MATH1003: 'Дискретная математика',
+  MATH1004: 'Математический анализ II',
+  CSS1001: 'АиП',
+  CSS1002: 'ООП',
+  ENL1010: 'Иностранный язык',
+  ICT1214: 'ИКТ',
+  GED1111: 'Этика и письмо',
+};
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+};
+
+function jsonRes(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload, null, 2), {
+    status,
+    headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
 
 function getEnv() {
+  const sbUrl = (Deno.env.get('SUPABASE_URL') || 'https://pcaroixxpeefkzkxzlci.supabase.co').replace(/\/+$/, '');
   return {
-    botToken: Deno.env.get('TELEGRAM_BOT_TOKEN') || '',
+    botToken: (Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim(),
     miniAppUrl: (Deno.env.get('MINI_APP_URL') || 'https://narxoz-flow.vercel.app').replace(/\/+$/, ''),
-    geminiKey: Deno.env.get('GEMINI_API_KEY') || '',
-    cronSecret: Deno.env.get('CRON_SECRET') || '',
-    sbUrl: (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, ''),
-    sbKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '',
+    geminiKey: (Deno.env.get('GEMINI_API_KEY') || '').trim(),
+    cronSecret: (Deno.env.get('CRON_SECRET') || '').trim(),
+    sbUrl,
+    sbKey: (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim(),
   };
 }
 
@@ -34,6 +61,7 @@ function sbHeaders(sbKey: string) {
 
 async function sbGet(path: string) {
   const { sbUrl, sbKey } = getEnv();
+  if (!sbUrl || !sbKey) return [];
   const res = await fetch(`${sbUrl}/rest/v1/${path}`, { headers: sbHeaders(sbKey) });
   if (!res.ok) return [];
   return res.json().catch(() => []);
@@ -41,6 +69,7 @@ async function sbGet(path: string) {
 
 async function sbUpsert(table: string, body: Record<string, unknown>) {
   const { sbUrl, sbKey } = getEnv();
+  if (!sbUrl || !sbKey) return;
   await fetch(`${sbUrl}/rest/v1/${table}`, {
     method: 'POST',
     headers: { ...sbHeaders(sbKey), Prefer: 'resolution=merge-duplicates' },
@@ -50,6 +79,7 @@ async function sbUpsert(table: string, body: Record<string, unknown>) {
 
 async function sbPatch(path: string, body: Record<string, unknown>) {
   const { sbUrl, sbKey } = getEnv();
+  if (!sbUrl || !sbKey) return;
   await fetch(`${sbUrl}/rest/v1/${path}`, {
     method: 'PATCH',
     headers: sbHeaders(sbKey),
@@ -57,7 +87,18 @@ async function sbPatch(path: string, body: Record<string, unknown>) {
   });
 }
 
-async function sendTg(chatId: string | number, text: string, withAppBtn = false) {
+async function tgApi(method: string, body?: Record<string, unknown>) {
+  const { botToken } = getEnv();
+  if (!botToken) return { ok: false, description: 'TELEGRAM_BOT_TOKEN is missing' };
+  const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+    method: body ? 'POST' : 'GET',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+}
+
+async function sendTg(chatId: string | number, text: string, { withAppBtn = false, isPrivate = true } = {}) {
   const { botToken, miniAppUrl } = getEnv();
   if (!botToken) return;
   const payload: Record<string, unknown> = {
@@ -68,14 +109,14 @@ async function sendTg(chatId: string | number, text: string, withAppBtn = false)
   };
   if (withAppBtn && miniAppUrl) {
     payload.reply_markup = {
-      inline_keyboard: [[{ text: 'Открыть Narxoz Flow 4.0', url: miniAppUrl }]],
+      inline_keyboard: [[
+        isPrivate
+          ? { text: '🚀 Открыть Narxoz Flow', web_app: { url: miniAppUrl } }
+          : { text: '🚀 Открыть Narxoz Flow', url: miniAppUrl },
+      ]],
     };
   }
-  await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  await tgApi('sendMessage', payload);
 }
 
 function escHtml(s: unknown): string {
@@ -102,9 +143,16 @@ function calcGpaScore(total: number) {
 }
 
 function courseTitle(state: Record<string, unknown>, id: string): string {
+  const renamed = (state.renamedCourses || {}) as Record<string, string>;
+  if (renamed[id]) return String(renamed[id]);
   const custom = Array.isArray(state.customCourses) ? (state.customCourses as Array<Record<string, unknown>>) : [];
   const found = custom.find((c) => c.id === id);
-  return String(found?.short || found?.name || SUBJECT_NAMES[id] || id);
+  const raw = String(found?.short || found?.name || SUBJECT_NAMES[id] || id);
+  const codeMatch = raw.toUpperCase().match(/\b([A-Z]{2,5}\d{3,4})\b/);
+  if (codeMatch && CODE_HUMAN_NAMES[codeMatch[1]] && /^[A-Z]{2,5}\d{3,4}(?:-[A-Z0-9]+)*$/i.test(raw.trim())) {
+    return CODE_HUMAN_NAMES[codeMatch[1]];
+  }
+  return raw;
 }
 
 async function checkDuLiveStatus() {
@@ -134,7 +182,7 @@ function formatDayMessage(state: Record<string, unknown>, offsetDays = 0): strin
     .filter((l) => Number(l.day) === dow && !l.canceled)
     .sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
 
-  if (!lessons.length) return `📅 <b>На ${label} пар не найдено.</b>`;
+  if (!lessons.length) return `📅 <b>На ${label} пар не найдено.</b>\nСинхронизируй расписание из DU в Narxoz Flow.`;
   const lines = lessons.map((l) =>
     `• <b>${escHtml(l.start)}–${escHtml(l.end)}</b> · ${escHtml(courseTitle(state, String(l.subjectId || '')))}${l.room ? ` (ауд. ${escHtml(l.room)})` : ''}`
   );
@@ -174,8 +222,9 @@ function formatDeadlinesMessage(state: Record<string, unknown>): string {
 }
 
 function formatGpaMessage(state: Record<string, unknown>): string {
-  const grades = (state.grades || {}) as Record<string, Record<string, number>>;
-  const entries = Object.entries(grades);
+  const grades = (state.grades || {}) as Record<string, Record<string, unknown>>;
+  const hidden = new Set(Array.isArray(state.hiddenCourseIds) ? (state.hiddenCourseIds as string[]) : []);
+  const entries = Object.entries(grades).filter(([id]) => !hidden.has(id));
   if (!entries.length) return '📊 Оценок пока нет — подключи Canvas и DU в Narxoz Flow.';
 
   let weighted = 0;
@@ -184,17 +233,31 @@ function formatGpaMessage(state: Record<string, unknown>): string {
   const rows: string[] = [];
 
   for (const [id, g] of entries) {
+    const scheme = String(g.scheme || '2rk');
     const rk1 = Number(g.rk1) || 0;
     const rk2 = Number(g.rk2) || 0;
     const ex = Number(g.exam) || 0;
     const cr = Math.max(1, Number(g.credits) || 5);
-    const adm = (rk1 + rk2) / 2;
-    const tot = adm < 50 || ex < 50 ? 0 : rk1 * 0.3 + rk2 * 0.3 + ex * 0.4;
+
+    let tot = 0;
+    let detail = '';
+    if (scheme === 'summative') {
+      tot = Math.max(0, Math.min(100, Number(g.summative ?? rk1 ?? 0)));
+      detail = 'Суммативно';
+    } else if (scheme === '1rk') {
+      tot = rk1 < 50 || ex < 50 ? 0 : rk1 * 0.6 + ex * 0.4;
+      detail = `РК ${Math.round(rk1)} / Экз ${Math.round(ex)}`;
+    } else {
+      const adm = (rk1 + rk2) / 2;
+      tot = adm < 50 || ex < 50 ? 0 : rk1 * 0.3 + rk2 * 0.3 + ex * 0.4;
+      detail = `ВСК1 ${Math.round(rk1)} / ВСК2 ${Math.round(rk2)}`;
+    }
+
     const gr = calcGpaScore(tot);
     weighted += gr.gpa * cr;
     totalCredits += cr;
     if (tot < 70) scholarship = false;
-    rows.push(`• <b>${escHtml(courseTitle(state, id))}</b>: ${tot.toFixed(1)}% (${gr.letter}) · ВСК1 ${rk1} / ВСК2 ${rk2}`);
+    rows.push(`• <b>${escHtml(courseTitle(state, id))}</b>: ${tot.toFixed(1)}% (${gr.letter}) · ${detail}`);
   }
 
   const gpa = totalCredits ? weighted / totalCredits : 0;
@@ -294,24 +357,111 @@ async function runGradeRadarForUser(row: Record<string, unknown>) {
   });
 
   if (alerts.length) {
-    await sendTg(chatId, `🔔 <b>Радар Canvas — свежие обновления:</b>\n\n${alerts.slice(0, 8).join('\n\n')}`, true);
+    await sendTg(chatId, `🔔 <b>Радар Canvas — свежие обновления:</b>\n\n${alerts.slice(0, 8).join('\n\n')}`, { withAppBtn: true, isPrivate: !chatId.startsWith('-') });
     return 1;
   }
   return 0;
 }
 
+// 1-клик авто-настройка бота: Webhook + меню команд + кнопка Mini App!
+async function runBotAutoSetup() {
+  const { botToken, miniAppUrl, sbUrl } = getEnv();
+  if (!botToken) {
+    return jsonRes({
+      ok: false,
+      step: 'missing_secret',
+      error: 'TELEGRAM_BOT_TOKEN ещё не добавлен в Supabase Edge Function Secrets.',
+    }, 400);
+  }
+  const webhookUrl = `${sbUrl}/functions/v1/telegram-bot`;
+  const me = await tgApi('getMe');
+  if (!me?.ok) {
+    return jsonRes({
+      ok: false,
+      step: 'invalid_token',
+      error: 'TELEGRAM_BOT_TOKEN в Supabase Secrets неверный (проверь, нет ли пробелов или префикса bot).',
+      telegramError: me?.description || '',
+    }, 400);
+  }
+  const wh = await tgApi('setWebhook', {
+    url: webhookUrl,
+    drop_pending_updates: true,
+    allowed_updates: ['message'],
+  });
+  const cmds = await tgApi('setMyCommands', {
+    commands: [
+      { command: 'today', description: 'Пары на сегодня' },
+      { command: 'tomorrow', description: 'Пары на завтра' },
+      { command: 'deadlines', description: '🔥 Горящие ДЗ Canvas' },
+      { command: 'gpa', description: '🎓 Прогноз GPA и стипендии' },
+      { command: 'du', description: '🟢 Статус du.narxoz.kz сейчас' },
+      { command: 'start', description: 'Привязать аккаунт Narxoz Flow' },
+    ],
+  });
+  const menu = await tgApi('setChatMenuButton', {
+    menu_button: {
+      type: 'web_app',
+      text: 'Narxoz Flow',
+      web_app: { url: miniAppUrl },
+    },
+  });
+  const info = await tgApi('getWebhookInfo');
+  return jsonRes({
+    ok: Boolean(wh?.ok),
+    bot: me.result?.username ? `@${me.result.username}` : '',
+    webhookUrl,
+    webhookSet: wh,
+    commandsSet: Boolean(cmds?.ok),
+    miniAppMenuSet: Boolean(menu?.ok),
+    webhookInfo: {
+      url: info?.result?.url || '',
+      pending_update_count: info?.result?.pending_update_count ?? 0,
+      last_error_message: info?.result?.last_error_message || null,
+    },
+  });
+}
+
 Deno.serve(async (req) => {
-  if (req.method !== 'POST') return new Response('Narxoz Flow 4.0 Telegram Bot OK', { status: 200 });
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
 
   const url = new URL(req.url);
-  const { cronSecret } = getEnv();
+  const env = getEnv();
+
+  // Диагностика без утечки секретов
+  if (url.searchParams.get('status') === '1') {
+    const me = env.botToken ? await tgApi('getMe') : null;
+    const wh = env.botToken ? await tgApi('getWebhookInfo') : null;
+    return jsonRes({
+      ok: true,
+      version: '4.1',
+      secrets: {
+        TELEGRAM_BOT_TOKEN: Boolean(env.botToken),
+        GEMINI_API_KEY: Boolean(env.geminiKey),
+        MINI_APP_URL: env.miniAppUrl,
+      },
+      bot: me?.ok ? `@${me.result?.username}` : (me?.description || 'not_configured'),
+      webhook: wh?.ok ? {
+        url: wh.result?.url || '',
+        pending_update_count: wh.result?.pending_update_count ?? 0,
+        last_error_message: wh.result?.last_error_message || null,
+      } : null,
+    });
+  }
+
+  // 1-клик авто-настройка Telegram Webhook + команд + Mini App кнопки
+  if (url.searchParams.get('setup') === '1') {
+    return runBotAutoSetup();
+  }
+
+  if (req.method !== 'POST') return new Response('Narxoz Flow 4.1 Telegram Bot OK', { status: 200, headers: CORS });
+
   const cronMode = url.searchParams.get('cron');
 
   if (cronMode) {
-    if (cronSecret && req.headers.get('x-cron-secret') !== cronSecret) {
+    if (env.cronSecret && req.headers.get('x-cron-secret') !== env.cronSecret) {
       return new Response('Unauthorized', { status: 401 });
     }
-    const linked = await sbGet('nf2_integrations?telegram_chat_id=neq.&select=*');
+    const linked = await sbGet('nf2_integrations?telegram_chat_id=not.is.null&telegram_chat_id=neq.&select=*');
     const rows = Array.isArray(linked) ? linked : [];
 
     if (cronMode === 'du-ping') {
@@ -321,7 +471,7 @@ Deno.serve(async (req) => {
         for (const r of rows) {
           const prevDown = Boolean((r.du_summary as Record<string, unknown> | null)?.lastPingDown);
           if (prevDown) {
-            await sendTg(r.telegram_chat_id, `🟢 <b>DU.NARXOZ.KZ ОЖИЛ!</b> (${st.ms} мс) — залетай регистрироваться!`, true);
+            await sendTg(r.telegram_chat_id, `🟢 <b>DU.NARXOZ.KZ ОЖИЛ!</b> (${st.ms} мс) — залетай регистрироваться!`, { withAppBtn: true, isPrivate: !String(r.telegram_chat_id).startsWith('-') });
             sent++;
           }
           await sbPatch(`nf2_integrations?user_id=eq.${encodeURIComponent(String(r.user_id))}`, {
@@ -335,13 +485,13 @@ Deno.serve(async (req) => {
           });
         }
       }
-      return new Response(JSON.stringify({ ok: true, du: st, sent }), { headers: { 'Content-Type': 'application/json' } });
+      return jsonRes({ ok: true, du: st, sent });
     }
 
     if (cronMode === 'radar') {
       let sent = 0;
       for (const r of rows) sent += await runGradeRadarForUser(r).catch(() => 0);
-      return new Response(JSON.stringify({ ok: true, sent }), { headers: { 'Content-Type': 'application/json' } });
+      return jsonRes({ ok: true, sent });
     }
 
     if (cronMode === 'morning' || cronMode === 'evening') {
@@ -352,10 +502,10 @@ Deno.serve(async (req) => {
         const msg = cronMode === 'morning'
           ? `☀️ <b>Доброе утро! Брифинг Narxoz Flow</b>\n\n${formatDayMessage(u.state, 0)}\n\n${formatDeadlinesMessage(u.state)}`
           : `🌙 <b>Умный будильник на завтра</b>\n\n${formatDayMessage(u.state, 1)}\n\n${formatDeadlinesMessage(u.state)}`;
-        await sendTg(r.telegram_chat_id, msg, true);
+        await sendTg(r.telegram_chat_id, msg, { withAppBtn: true, isPrivate: !String(r.telegram_chat_id).startsWith('-') });
         sent++;
       }
-      return new Response(JSON.stringify({ ok: true, sent }), { headers: { 'Content-Type': 'application/json' } });
+      return jsonRes({ ok: true, sent });
     }
   }
 
@@ -366,6 +516,7 @@ Deno.serve(async (req) => {
     if (!msg?.chat?.id) return new Response('ok', { status: 200 });
 
     const chatId = String(msg.chat.id);
+    const isPrivate = msg.chat.type === 'private';
     const rawText = String(msg.text || msg.caption || '').trim();
     // Убираем суффикс @narxozflow_bot для работы команд в групповых чатах!
     const cmd = rawText.split(/\s+/)[0].replace(/@[a-zA-Z0-9_]+$/, '').toLowerCase();
@@ -387,15 +538,15 @@ Deno.serve(async (req) => {
         });
         await sendTg(
           chatId,
-          '✅ <b>Аккаунт Narxoz Flow 4.0 привязан!</b>\n\nКоманды:\n/today — пары на сегодня\n/deadlines — 🔥 горящие ДЗ Canvas\n/gpa — прогноз GPA\n/du — статус du.narxoz.kz в реальном времени\n🎙 Голосовое — расшифрую и добавлю задачу\n📸 Фото доски — сделаю AI-конспект прямо в аппку!',
-          true
+          '✅ <b>Аккаунт Narxoz Flow 4.1 привязан!</b>\n\nКоманды:\n/today — пары на сегодня\n/tomorrow — пары на завтра\n/deadlines — 🔥 горящие ДЗ Canvas\n/gpa — 🎓 прогноз GPA и стипендии\n/du — 🟢 статус du.narxoz.kz сейчас\n🎙 Голосовое — расшифрую и добавлю задачу\n📸 Фото доски — сделаю AI-конспект прямо в аппку!',
+          { withAppBtn: true, isPrivate }
         );
         return new Response('ok', { status: 200 });
       }
       await sendTg(
         chatId,
-        '👋 <b>Привет! Это бот Narxoz Flow 4.0 (@narxozflow_bot).</b>\n\nОткрой Narxoz Flow → <b>Профиль → Telegram-бот → Привязать</b> и нажми 1 кнопку.',
-        true
+        '👋 <b>Привет! Это бот Narxoz Flow 4.1 (@narxozflow_bot).</b>\n\nОткрой Narxoz Flow → <b>Профиль → Telegram-бот → Привязать</b> и нажми 1 кнопку (или сразу проверь статус портала командой /du).',
+        { withAppBtn: true, isPrivate }
       );
       return new Response('ok', { status: 200 });
     }
@@ -405,26 +556,26 @@ Deno.serve(async (req) => {
       const txt = st.up
         ? (st.slow ? `🟡 <b>du.narxoz.kz отвечает медленно</b> (${st.ms} мс, HTTP ${st.status})` : `🟢 <b>du.narxoz.kz ОНЛАЙН!</b> (${st.ms} мс)`)
         : `🔴 <b>du.narxoz.kz сейчас не отвечает</b> (${st.ms} мс)`;
-      await sendTg(chatId, txt, true);
+      await sendTg(chatId, txt, { withAppBtn: true, isPrivate });
       return new Response('ok', { status: 200 });
     }
 
     const user = await loadUserByChatId(chatId);
     if (!user) {
-      if (msg.chat.type === 'private') {
-        await sendTg(chatId, '🔗 Сначала привяжи аккаунт в <b>Narxoz Flow → Профиль → Telegram-бот</b> (или проверь статус портала командой /du).', true);
+      if (isPrivate) {
+        await sendTg(chatId, '🔗 Сначала привяжи аккаунт в <b>Narxoz Flow → Профиль → Telegram-бот</b> (или проверь статус портала командой /du).', { withAppBtn: true, isPrivate });
       }
       return new Response('ok', { status: 200 });
     }
 
     if (cmd === '/today') {
-      await sendTg(chatId, formatDayMessage(user.state, 0), true);
+      await sendTg(chatId, formatDayMessage(user.state, 0), { withAppBtn: true, isPrivate });
     } else if (cmd === '/tomorrow') {
-      await sendTg(chatId, formatDayMessage(user.state, 1), true);
+      await sendTg(chatId, formatDayMessage(user.state, 1), { withAppBtn: true, isPrivate });
     } else if (cmd === '/deadlines' || cmd === '/hot') {
-      await sendTg(chatId, formatDeadlinesMessage(user.state), true);
+      await sendTg(chatId, formatDeadlinesMessage(user.state), { withAppBtn: true, isPrivate });
     } else if (cmd === '/gpa') {
-      await sendTg(chatId, formatGpaMessage(user.state), true);
+      await sendTg(chatId, formatGpaMessage(user.state), { withAppBtn: true, isPrivate });
     } else if (msg.voice?.file_id) {
       await sendTg(chatId, '🎙 Расшифровываю голосовое в задачу…');
       try {
@@ -448,7 +599,7 @@ Deno.serve(async (req) => {
           state: { ...user.state, tasks, updatedAt: Date.now() },
           updated_at: new Date().toISOString(),
         });
-        await sendTg(chatId, `✅ <b>Задача добавлена в Narxoz Flow!</b>\n• ${escHtml(newTask.title)}${newTask.due ? `\n⏰ Срок: ${escHtml(newTask.due)}` : ''}`, true);
+        await sendTg(chatId, `✅ <b>Задача добавлена в Narxoz Flow!</b>\n• ${escHtml(newTask.title)}${newTask.due ? `\n⏰ Срок: ${escHtml(newTask.due)}` : ''}`, { withAppBtn: true, isPrivate });
       } catch (err) {
         await sendTg(chatId, `⚠️ Не удалось распознать голосовое: ${escHtml((err as Error).message)}`);
       }
@@ -481,12 +632,12 @@ Deno.serve(async (req) => {
           state: { ...user.state, aiTopics, updatedAt: Date.now() },
           updated_at: new Date().toISOString(),
         });
-        await sendTg(chatId, `✅ <b>Конспект «${escHtml(newTopic.title)}» сохранён в Narxoz Flow!</b>`, true);
+        await sendTg(chatId, `✅ <b>Конспект «${escHtml(newTopic.title)}» сохранён в Narxoz Flow!</b>`, { withAppBtn: true, isPrivate });
       } catch (err) {
         await sendTg(chatId, `⚠️ Ошибка конспекта: ${escHtml((err as Error).message)}`);
       }
-    } else if (msg.chat.type === 'private') {
-      await sendTg(chatId, 'Команды:\n/today — пары сегодня\n/tomorrow — пары завтра\n/deadlines — 🔥 горящие ДЗ\n/gpa — прогноз GPA\n/du — статус du.narxoz.kz\n🎙 Голосовое → задача · 📸 Фото → AI-конспект', true);
+    } else if (isPrivate) {
+      await sendTg(chatId, 'Команды:\n/today — пары сегодня\n/tomorrow — пары завтра\n/deadlines — 🔥 горящие ДЗ\n/gpa — прогноз GPA\n/du — статус du.narxoz.kz\n🎙 Голосовое → задача · 📸 Фото → AI-конспект', { withAppBtn: true, isPrivate });
     }
   } catch {}
 
