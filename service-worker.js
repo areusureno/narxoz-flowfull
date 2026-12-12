@@ -1,4 +1,4 @@
-const CACHE = 'narxoz-flow-v12';
+const CACHE = 'narxoz-flow-v13';
 const ASSETS = [
   './',
   './index.html',
@@ -7,17 +7,12 @@ const ASSETS = [
   './css/base.css',
   './css/components.css',
   './data/schedule.js',
-  './data/topics.js',
-  './data/topics/linalg.js',
-  './data/topics/calc1.js',
-  './data/topics/algo.js',
-  './data/topics/english.js',
-  './data/topics/ethics.js',
   './js/config.js',
   './js/icons.js',
   './js/i18n.js',
   './js/telegram.js',
   './js/ui.js',
+  './js/grades-math.js',
   './js/ics.js',
   './js/ai.js',
   './js/tour.js',
@@ -26,12 +21,14 @@ const ASSETS = [
   './js/auth-gate.js',
   './js/connectors/canvas.js',
   './js/connectors/du.js',
+  './js/widgets/grades-drawer.js',
+  './js/widgets/fab-dock.js',
   './js/app.js',
   './js/views/today.js',
   './js/views/learn.js',
+  './js/views/registration.js',
   './js/views/teachers.js',
   './js/views/tasks.js',
-  './js/views/focus.js',
   './js/views/profile.js',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -58,7 +55,6 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
-  // Network-first (no-cache) для HTML/JS/CSS, чтобы обновления всегда прилетали синхронно, с офлайн-фоллбэком
   e.respondWith(
     fetch(req, { cache: 'no-cache' })
       .then((res) => {

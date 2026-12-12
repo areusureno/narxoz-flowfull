@@ -122,9 +122,13 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
           ? homeworkHelpPrompt(subjectName, lang)
           : mode === 'tutor_chat'
             ? tutorChatPrompt(subjectName, lang)
-            : mode === 'exam_summary'
-              ? examSummaryPrompt(subjectName, lang)
-              : studyPrompt(subjectName, lang);
+            : mode === 'agent_chat'
+              ? agentChatPrompt(lang)
+              : mode === 'cram_exam'
+                ? cramExamPrompt(subjectName, lang)
+                : mode === 'exam_summary'
+                  ? examSummaryPrompt(subjectName, lang)
+                  : studyPrompt(subjectName, lang);
     const parts = [{ text: prompt }];
     if (text?.trim()) parts.push({ text: `\n\n--- МАТЕРИАЛ ---\n${text.trim().slice(0, 24000)}` });
     if (imageBase64) {
@@ -266,6 +270,45 @@ export async function askCourseTutorAI({ subjectName, courseContext = '', histor
   };
 }
 
+// Narxoz Flow 4.0: Универсальный плавающий AI-Агент (код, математика, ДЗ, письма преподу, любые вопросы)
+export async function askUniversalAgentAI({ studentContext = '', history = [], question }) {
+  const histTxt = history.slice(-10).map((m) => `${m.role === 'user' ? 'Студент' : 'AI'}: ${m.text}`).join('\n');
+  const text = [
+    studentContext ? `Актуальный контекст студента Narxoz:\n${studentContext}` : '',
+    histTxt ? `История диалога:\n${histTxt}` : '',
+    `Запрос студента: ${question}`,
+  ].filter(Boolean).join('\n\n');
+  const data = await callGemini({ mode: 'agent_chat', text, subjectName: 'Narxoz Flow AI' });
+  if (!data?.answer) {
+    throw new Error('AI-агент вернул пустой ответ — попробуй ещё раз');
+  }
+  return {
+    answer: String(data.answer).trim(),
+    followups: Array.isArray(data.followups) ? data.followups.map(String).slice(0, 3) : [],
+  };
+}
+
+// Narxoz Flow 4.0: «Закрыть РК за вечер» — экспресс-шпаргалка + 6 тренировочных вопросов по курсу
+export async function generateCramSheetAI({ subjectName, materials = [], reports = [] }) {
+  const matText = materials.slice(0, 30).map((m) => `• [${m.module || 'Модуль'}] ${m.title}`).join('\n');
+  const repText = reports.slice(0, 12).map((r, i) => `Отчёт #${i + 1}: ${(r.questions || []).join('; ')} ${r.advice ? `(${r.advice})` : ''}`).join('\n');
+  const text = [
+    matText ? `Темы и файлы курса:\n${matText}` : '',
+    repText ? `Что реально спрашивали на РК:\n${repText}` : '',
+  ].filter(Boolean).join('\n\n') || `Базовая программа курса "${subjectName}"`;
+
+  const data = await callGemini({ mode: 'cram_exam', text, subjectName });
+  if (!data?.headline && !Array.isArray(data?.cheatSheet)) {
+    throw new Error('Не удалось собрать экспресс-шпаргалку — попробуй ещё раз');
+  }
+  return {
+    headline: String(data.headline || `Экспресс-план на вечер: ${subjectName}`),
+    cheatSheet: Array.isArray(data.cheatSheet) ? data.cheatSheet : [],
+    practice: Array.isArray(data.practice) ? data.practice : [],
+    traps: Array.isArray(data.traps) ? data.traps.map(String) : [],
+  };
+}
+
 function studyPrompt(subjectName, lang) {
   const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
   return `Ты — лучший университетский тьютор Narxoz University.
@@ -285,7 +328,7 @@ function schedulePrompt() {
 Верни СТРОГО JSON:
 {
   "lessons": [
-    { "day": 1, "start": "08:00", "end": "09:15", "subjectName": "Линейная алгебра", "room": "104", "type": "Лекция", "teacherName": "Мекебаева Жанат Аблузқызы" }
+    { "day": 1, "start": "08:00", "end": "09:15", "subjectName": "Линейная алгебра", "room": "104", "type": "Лекция", "teacherName": "Иванов И.И." }
   ]
 }
 day: 1=Пн .. 6=Сб. Формат времени HH:MM.`;
@@ -341,4 +384,33 @@ function tutorChatPrompt(subjectName, lang) {
   "answer": "Понятный, чёткий ответ (можно использовать переносы строк и списки, без лишней воды)",
   "followups": ["Короткий следующий вопрос 1", "Короткий вопрос 2"]
 }`;
+}
+
+function agentChatPrompt(lang) {
+  const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — универсальный AI-агент Narxoz Flow 4.0 для студента Narxoz University.
+Ты можешь ВСЁ: разбирать задачи по математике/программированию/экономике/английскому, писать и отлаживать код, помогать с ДЗ из Canvas, писать вежливые официальные письма преподавателям или в ЦОО (на RU/KZ/EN), строить план подготовки к РК/Final и отвечать на любые повседневные и учебные вопросы.
+Если в контексте есть оценки, курсы или горящие дедлайны студента — опирайся на них.
+Отвечай на ${l} языке (или на языке запроса студента) и верни СТРОГО валидный JSON:
+{
+  "answer": "Чёткий, полезный, структурированный ответ без воды",
+  "followups": ["Короткий следующий шаг 1", "Короткий следующий шаг 2"]
+}`;
+}
+
+function cramExamPrompt(subjectName, lang) {
+  const l = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — топ-наставник Narxoz University. Собери режим «Закрыть РК за вечер» по курсу "${subjectName || 'Дисциплина'}" на ${l} языке.
+Верни СТРОГО валидный JSON:
+{
+  "headline": "Короткий боевой план на 15 минут",
+  "cheatSheet": [
+    { "topic": "Ключевая тема", "key": "Главная формула/идея/алгоритм", "tip": "Как не ошибиться на РК" }
+  ],
+  "practice": [
+    { "q": "Типовой вопрос с РК/Final", "a": "Чёткий правильный ответ и решение" }
+  ],
+  "traps": ["Частая ловушка 1", "Частая ловушка 2"]
+}
+Сделай 5 пунктов cheatSheet, 6 practice и 3 traps.`;
 }

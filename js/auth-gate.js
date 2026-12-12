@@ -37,7 +37,7 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
             <span class="brand-logo">NF</span>
             <div class="brand-text">
               <span class="brand-title">Narxoz Flow</span>
-              <span class="brand-sub">Student OS · 3.0</span>
+              <span class="brand-sub">Student OS · 4.0</span>
             </div>
           </div>
           <div class="row" style="gap:7px">
@@ -51,10 +51,10 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
 
         <div class="auth-gate-grid">
           <section class="auth-showcase">
-            <span class="auth-eyebrow">${icon('sparkles', 13)} Narxoz · Кибербезопасность & IT</span>
+            <span class="auth-eyebrow">${icon('sparkles', 13)} Narxoz University · Student OS 4.0</span>
             <h1 class="auth-hero-title">Один экран вместо <span>DU и Canvas</span></h1>
             <p class="auth-hero-sub">
-              Собери расписание, 100%-ведомость (ВСК-1 + ВСК-2 + Экзамен), дедлайны Canvas, посещаемость, 55 конспектов и анонимный Банк РК в одном быстром приложении.
+              Собери расписание, универсальный расчёт оценок и GPA, дедлайны Canvas, Конструктор Регистрации (План А/Б/В), чаты потоков, Банк РК и AI-агента в одном быстром приложении.
             </p>
 
             <div class="auth-features">

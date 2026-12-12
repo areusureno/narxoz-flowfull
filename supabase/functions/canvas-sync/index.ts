@@ -220,7 +220,7 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
         canvasCurrentScore,
       });
 
-      const [groupsRes, modulesRes] = await Promise.all([
+      const [groupsRes, modulesRes, filesRes] = await Promise.all([
         canvasGet(
           baseUrl,
           token,
@@ -231,6 +231,11 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
           token,
           `courses/${courseId}/modules?include[]=items&per_page=40`
         ).catch(() => []),
+        canvasGet(
+          baseUrl,
+          token,
+          `courses/${courseId}/files?per_page=100`
+        ).catch(() => []),
       ]);
 
       const courseGradeObj: Record<string, unknown> = {
@@ -238,6 +243,7 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
         rk1: null,
         rk2: null,
         exam: null,
+        weights: {} as Record<string, number>,
       };
       const breakdown: Array<Record<string, unknown>> = [];
 
@@ -356,6 +362,12 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
           }
         }
 
+        if (grpWeight > 0) {
+          const wObj = courseGradeObj.weights as Record<string, number>;
+          if (bucket === 'rk1') wObj.rk1 = grpWeight;
+          else if (bucket === 'rk2') wObj.rk2 = grpWeight;
+          else if (bucket === 'exam') wObj.exam = grpWeight;
+        }
         if (gradedCount > 0 && possible > 0) {
           const pct = Math.round((earned / possible) * 1000) / 10;
           if (bucket === 'rk1') courseGradeObj.rk1 = pct;
@@ -367,23 +379,52 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
       gradesByCourse[courseId] = courseGradeObj;
       gradeBreakdownByCourse[courseId] = breakdown;
 
-      // Модули и материалы курса (.pptx, .docx, .pdf, Notion-лекции)
+      // Прямые ссылки на скачивание файлов с Canvas CDN (без хранения файлов у нас!)
+      const fileMap = new Map<string, { id: string; title: string; downloadUrl: string; size: number }>();
+      for (const f of Array.isArray(filesRes) ? filesRes : []) {
+        if (!f || !f.id) continue;
+        fileMap.set(String(f.id), {
+          id: String(f.id),
+          title: String(f.display_name || f.filename || 'Файл').trim(),
+          downloadUrl: String(f.url || ''),
+          size: Number(f.size) || 0,
+        });
+      }
+
       const mats: Array<Record<string, unknown>> = [];
+      const seenFileIds = new Set<string>();
       for (const mod of Array.isArray(modulesRes) ? modulesRes : []) {
         const modName = String(mod.name || 'Модуль').trim();
         const items = Array.isArray(mod.items) ? mod.items : [];
         for (const it of items) {
           if (!it || it.type === 'SubHeader') continue;
-          const url = String(it.external_url || it.html_url || '');
+          const fMeta = it.type === 'File' && it.content_id ? fileMap.get(String(it.content_id)) : null;
+          if (fMeta) seenFileIds.add(fMeta.id);
+          const url = String(it.external_url || it.html_url || fMeta?.downloadUrl || '');
           mats.push({
             id: `cv-mod-${it.id}`,
             module: modName,
-            title: String(it.title || 'Материал').trim(),
+            title: String(it.title || fMeta?.title || 'Материал').trim(),
             kind: inferMaterialKind(it),
             type: String(it.type || ''),
             url,
+            downloadUrl: fMeta?.downloadUrl || '',
+            size: fMeta?.size || 0,
           });
         }
+      }
+      for (const f of fileMap.values()) {
+        if (seenFileIds.has(f.id)) continue;
+        mats.push({
+          id: `cv-file-${f.id}`,
+          module: 'Файлы курса',
+          title: f.title,
+          kind: inferMaterialKind({ type: 'File', title: f.title, external_url: f.downloadUrl }),
+          type: 'File',
+          url: f.downloadUrl,
+          downloadUrl: f.downloadUrl,
+          size: f.size,
+        });
       }
       materialsByCourse[courseId] = mats;
     })

@@ -125,12 +125,18 @@ function mergeCanvasApiResponse(data) {
   }
   db.personal.customCourses = existingCustom;
 
-  // 2. Оценки: обновляем ВСК-2 (rk2) и Экзамен из Canvas, НЕ затирая ВСК-1 из DU (если Canvas его не отдаёт!)
+  // 2. Оценки: обновляем ВСК-2 (rk2), Экзамен, canvasCurrentScore и веса групп, НЕ затирая ВСК-1 из DU
   const gradesByCourse = data.gradesByCourse || {};
   for (const [canvasCid, gObj] of Object.entries(gradesByCourse)) {
     const internalId = courseIdMap.get(String(canvasCid));
     if (!internalId || !gObj) continue;
     const g = getSubjectGrade(internalId);
+    if (typeof gObj.canvasCurrentScore === 'number' && !Number.isNaN(gObj.canvasCurrentScore)) {
+      g.canvasCurrentScore = Math.round(gObj.canvasCurrentScore * 10) / 10;
+    }
+    if (gObj.weights && typeof gObj.weights === 'object' && Object.keys(gObj.weights).length) {
+      g.weights = { ...(g.weights || {}), ...gObj.weights };
+    }
     if (typeof gObj.rk1 === 'number') {
       g.rk1 = Math.round(gObj.rk1 * 10) / 10;
       g.rk1Source = 'canvas';

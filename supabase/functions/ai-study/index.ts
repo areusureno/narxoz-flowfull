@@ -51,9 +51,13 @@ Deno.serve(async (req) => {
           ? buildHomeworkHelpPrompt(subjectName, lang)
           : mode === 'tutor_chat'
             ? buildTutorChatPrompt(subjectName, lang)
-            : mode === 'exam_summary'
-              ? buildExamSummaryPrompt(subjectName, lang)
-              : buildStudyPrompt(subjectName, lang);
+            : mode === 'agent_chat'
+              ? buildAgentChatPrompt(lang)
+              : mode === 'cram_exam'
+                ? buildCramExamPrompt(subjectName, lang)
+                : mode === 'exam_summary'
+                  ? buildExamSummaryPrompt(subjectName, lang)
+                  : buildStudyPrompt(subjectName, lang);
 
     parts.push({ text: prompt });
     if (text && String(text).trim()) {
@@ -163,7 +167,7 @@ function buildSchedulePrompt() {
       "subjectName": "Линейная алгебра",
       "room": "104",
       "type": "Лекция",
-      "teacherName": "Мекебаева Жанат Аблузқызы"
+      "teacherName": "Иванов И.И."
     }
   ]
 }
@@ -219,4 +223,28 @@ function buildTutorChatPrompt(subjectName: string, lang: string) {
   "answer": "Понятный разбор ответа",
   "followups": ["Короткий следующий вопрос 1", "Короткий вопрос 2"]
 }`;
+}
+
+function buildAgentChatPrompt(lang: string) {
+  const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — универсальный AI-агент Narxoz Flow 4.0 для студента Narxoz University.
+Ты умеешь ВСЁ: разбирать задачи, писать и отлаживать код, помогать с ДЗ из Canvas, писать вежливые письма преподавателям или в ЦОО (RU/KZ/EN), строить план подготовки к РК и отвечать на любые учебные и студенческие вопросы.
+Отвечай на ${langLabel} языке (или на языке запроса студента) и верни СТРОГО валидный JSON:
+{
+  "answer": "Понятный, структурированный и полезный ответ",
+  "followups": ["Короткий следующий шаг 1", "Короткий следующий шаг 2"]
+}`;
+}
+
+function buildCramExamPrompt(subjectName: string, lang: string) {
+  const langLabel = lang === 'kz' ? 'казахском' : lang === 'en' ? 'английском' : 'русском';
+  return `Ты — сильный наставник Narxoz University. Сделай экспресс-шпаргалку «Закрыть РК за вечер» по курсу "${subjectName || 'Дисциплина'}" на ${langLabel} языке.
+Верни СТРОГО валидный JSON:
+{
+  "headline": "Боевой план на 15 минут",
+  "cheatSheet": [{ "topic": "Тема", "key": "Формула или правило", "tip": "Лайфхак" }],
+  "practice": [{ "q": "Типовой вопрос с РК", "a": "Правильный ответ и разбор" }],
+  "traps": ["Ловушка 1", "Ловушка 2"]
+}
+Сделай 5 cheatSheet, 6 practice и 3 traps.`;
 }

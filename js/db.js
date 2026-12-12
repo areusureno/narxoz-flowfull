@@ -4,10 +4,33 @@
 // - Настоящая анонимность отзывов через VIEW nf2_public_reviews
 // - Синхронизация личного состояния (задачи, GPA, пропуски, SRS карточки, стрики, кастомное расписание)
 import { CONFIG } from './config.js';
-import { SUBJECTS, DEFAULT_SCHEDULE, DEFAULT_REVIEWS, DEFAULT_TASKS } from '../data/schedule.js';
-import { DEFAULT_TOPICS } from '../data/topics.js';
+import { SUBJECTS, CATALOG_TEACHERS, DEFAULT_SCHEDULE, DEFAULT_REVIEWS, DEFAULT_TASKS } from '../data/schedule.js';
 import { getTelegramUser } from './telegram.js';
-import { calcNarxozGrade } from './ui.js';
+import { formatShortPublicName } from './ui.js';
+import { calculateUniversalCourseScore } from './grades-math.js';
+
+// Ленивая подгрузка 55 встроенных тем (288 КБ не тормозят старт!)
+const BUILTIN_TOPIC_LOADERS = {
+  linalg: () => import('../data/topics/linalg.js'),
+  calc1: () => import('../data/topics/calc1.js'),
+  algo: () => import('../data/topics/algo.js'),
+  english: () => import('../data/topics/english.js'),
+  ethics: () => import('../data/topics/ethics.js'),
+};
+const loadedTopicsCache = {};
+
+export async function ensureTopicsLoaded(subjectId) {
+  if (!subjectId || loadedTopicsCache[subjectId] || !BUILTIN_TOPIC_LOADERS[subjectId]) {
+    return loadedTopicsCache[subjectId] || [];
+  }
+  try {
+    const mod = await BUILTIN_TOPIC_LOADERS[subjectId]();
+    loadedTopicsCache[subjectId] = Array.isArray(mod.default) ? mod.default : [];
+  } catch {
+    loadedTopicsCache[subjectId] = [];
+  }
+  return loadedTopicsCache[subjectId];
+}
 
 const LS = {
   session: 'nf2_auth_session',
@@ -48,7 +71,7 @@ export const db = {
   session: null, // { access_token, refresh_token, expires_at, user }
   profile: {
     displayName: 'Студент',
-    major: 'IT · 1 курс',
+    major: CONFIG.DEFAULT_MAJOR,
     groupCode: CONFIG.DEFAULT_GROUP,
     role: 'student',
     email: '',
@@ -81,15 +104,20 @@ function createDefaultPersonal() {
     grades,
     customSchedule: null, // если студент настроил своё расписание — массив пар
     aiTopics: [], // личные темы, созданные через Gemini AI
-    // Narxoz Flow 3.0: динамические курсы, материалы Canvas, поурочная посещаемость DU, экзамены, фидбек
+    // Narxoz Flow 4.0: управление курсами, универсальные оценки, история AI-чата, планы регистрации А/Б/В
     customCourses: [],
-    courseMaterials: {}, // courseId -> [{ id, module, title, kind, url }]
+    hiddenCourseIds: [],
+    renamedCourses: {},
+    aiChats: [], // [{ id, title, createdAt, updatedAt, messages: [{ role, text, ts }] }]
+    regPlans: { A: [], B: [], C: [] },
+    hiddenRegSubjects: [],
+    courseMaterials: {}, // courseId -> [{ id, module, title, kind, url, downloadUrl, size }]
     gradeBreakdown: {}, // courseId -> [{ id, title, groupName, groupWeight, bucket, score, maxScore, due, state, comment, htmlUrl }]
-    courseAttendance: {}, // courseId -> { attended, total, pct, sessions: [{ date, time, room, status }] }
-    exams: [], // [{ id, subjectId, title, date, time, room, source, htmlUrl }]
-    recentFeedback: [], // [{ id, subjectId, title, score, maxScore, comment, at, source, htmlUrl }]
-    duNotifications: [], // [{ id, title, body, createdAt }]
-    duMeta: {}, // { fullName, school, program, courseYear, paymentForm, creditsTotal, creditsEarned }
+    courseAttendance: {},
+    exams: [],
+    recentFeedback: [],
+    duNotifications: [],
+    duMeta: {},
     syncMeta: {
       canvasConnected: false,
       canvasMode: '',
@@ -214,20 +242,14 @@ export async function initDB() {
   const tgUser = getTelegramUser();
   db.profile = {
     displayName: savedProfile?.displayName || tgUser?.displayName || 'Студент',
-    major: savedProfile?.major || CONFIG.DEFAULT_MAJOR || '6В06301 · 1 курс',
+    major: savedProfile?.major || CONFIG.DEFAULT_MAJOR,
     groupCode: savedProfile?.groupCode || CONFIG.DEFAULT_GROUP,
     role: 'student', // Роль админа ВСЕГДА подтверждается только с сервера Supabase!
     email: savedProfile?.email || '',
   };
 
-  db.banner = read(LS.sharedBanner, '');
+  db.banner = '';
   db.sharedSchedule = read(LS.sharedSchedule, structuredClone(DEFAULT_SCHEDULE));
-  // Подтягиваем актуальные ID реальных преподавателей, если в локальном кэше остались старые ID
-  const validTeacherIds = new Set(SUBJECTS.flatMap((s) => (s.teachers || []).map((t) => t.id)));
-  if (db.sharedSchedule.some((l) => l.teacherId && !validTeacherIds.has(l.teacherId))) {
-    db.sharedSchedule = structuredClone(DEFAULT_SCHEDULE);
-    write(LS.sharedSchedule, db.sharedSchedule);
-  }
   db.sharedTasks = read(LS.sharedTasks, structuredClone(DEFAULT_TASKS));
   db.sharedTopics = read(LS.sharedTopics, []);
   db.teachersExtra = read(LS.teachersExtra, []);
@@ -259,6 +281,11 @@ function mergePersonal(base, incoming) {
     doneIds: Array.isArray(incoming.doneIds) ? incoming.doneIds : [],
     aiTopics: Array.isArray(incoming.aiTopics) ? incoming.aiTopics : [],
     customCourses: Array.isArray(incoming.customCourses) ? incoming.customCourses : [],
+    hiddenCourseIds: Array.isArray(incoming.hiddenCourseIds) ? incoming.hiddenCourseIds : [],
+    renamedCourses: { ...(incoming.renamedCourses || {}) },
+    aiChats: Array.isArray(incoming.aiChats) ? incoming.aiChats : [],
+    regPlans: { A: [], B: [], C: [], ...(incoming.regPlans || {}) },
+    hiddenRegSubjects: Array.isArray(incoming.hiddenRegSubjects) ? incoming.hiddenRegSubjects : [],
     courseMaterials: { ...(incoming.courseMaterials || {}) },
     gradeBreakdown: { ...(incoming.gradeBreakdown || {}) },
     courseAttendance: { ...(incoming.courseAttendance || {}) },
@@ -761,28 +788,55 @@ export function computeSemesterGPA() {
   let totalCredits = 0;
   let scholarshipSafe = true;
   let retakeRiskCount = 0;
+  let realCount = 0;
   const rows = [];
 
-  const allSubs = [...SUBJECTS, ...(db.personal.customCourses || []).filter((c) => !SUBJECTS.some((s) => s.id === c.id))];
+  const hiddenSet = new Set(Array.isArray(db.personal.hiddenCourseIds) ? db.personal.hiddenCourseIds : []);
+  const renamed = db.personal.renamedCourses || {};
+  const customList = Array.isArray(db.personal.customCourses) ? db.personal.customCourses : [];
+  const rawSubs = customList.length > 0 ? customList : SUBJECTS;
+  const allSubs = rawSubs
+    .filter((s) => s && !hiddenSet.has(s.id))
+    .map((s) => (renamed[s.id] ? { ...s, name: renamed[s.id], short: renamed[s.id].slice(0, 18) } : s));
 
   for (const s of allSubs) {
     const g = getSubjectGrade(s.id);
-    const admission = (Number(g.rk1) + Number(g.rk2)) / 2;
-    const total = Number(g.rk1) * 0.3 + Number(g.rk2) * 0.3 + Number(g.exam) * 0.4;
-    const failedAdmission = admission < 50;
-    const failedExam = Number(g.exam) < 50;
-    const effectiveTotal = (failedAdmission || failedExam) ? 0 : total;
-    const grade = calcNarxozGrade(effectiveTotal);
-    const credits = Math.max(1, Number(g.credits) || 5);
-    weighted += grade.gpa * credits;
-    totalCredits += credits;
-    if (effectiveTotal < 70) scholarshipSafe = false;
-    const syncedAtt = db.personal.courseAttendance?.[s.id];
-    const attRisk = syncedAtt && syncedAtt.total > 0
-      ? ((syncedAtt.pct ?? (syncedAtt.attended / syncedAtt.total) * 100) < 80)
-      : (g.absences >= g.maxAbsences);
-    if (attRisk || failedAdmission || failedExam) retakeRiskCount++;
-    rows.push({ subject: s, g, admission, total: effectiveTotal, grade, failedAdmission, failedExam });
+    const breakdown = Array.isArray(db.personal.gradeBreakdown?.[s.id]) ? db.personal.gradeBreakdown[s.id] : [];
+    const sc = calculateUniversalCourseScore(g, breakdown);
+    const credits = Math.max(1, Number(g.credits || s.credits) || 5);
+    const scoreForGpa = sc.currentPct !== null ? sc.currentPct : sc.total;
+    const effGrade = sc.hasRealData ? calculateUniversalCourseScore({ ...g, summativeScore: scoreForGpa, manualSaved: true }, breakdown).grade : sc.grade;
+
+    if (sc.hasRealData) {
+      realCount++;
+      weighted += sc.grade.gpa * credits;
+      totalCredits += credits;
+      if ((sc.currentPct ?? sc.total) < 70) scholarshipSafe = false;
+      if (sc.failedAdmission || sc.failedExam) retakeRiskCount++;
+    }
+    rows.push({
+      subject: s,
+      g,
+      score: sc,
+      admission: sc.admission,
+      total: sc.total,
+      currentPct: sc.currentPct,
+      hasRealData: sc.hasRealData,
+      grade: effGrade,
+      failedAdmission: sc.failedAdmission,
+      failedExam: sc.failedExam,
+    });
+  }
+
+  // Если реальных оценок ещё нет, показываем прогноз по текущим ползункам What-If
+  if (!realCount && rows.length) {
+    for (const r of rows) {
+      const cr = Math.max(1, Number(r.g.credits || r.subject.credits) || 5);
+      weighted += r.score.grade.gpa * cr;
+      totalCredits += cr;
+      if (r.score.total < 70) scholarshipSafe = false;
+      if (r.score.failedAdmission || r.score.failedExam) retakeRiskCount++;
+    }
   }
 
   return {
@@ -790,6 +844,7 @@ export function computeSemesterGPA() {
     totalCredits,
     scholarshipSafe,
     retakeRiskCount,
+    hasRealData: realCount > 0,
     rows,
   };
 }
@@ -821,17 +876,99 @@ export function getFocusStreak() {
   return streak;
 }
 
-// ── Предметы, Темы (статика + динамические курсы + общие + личные AI) ──
+// ── Предметы, Темы (ленивая загрузка без 288 КБ на старте + AI + общие) ──
 export function getSubject(id) {
-  return SUBJECTS.find((s) => s.id === id)
-    || (db.personal.customCourses || []).find((c) => c.id === id)
+  const renamed = db.personal.renamedCourses || {};
+  const found = (db.personal.customCourses || []).find((c) => c.id === id)
+    || SUBJECTS.find((s) => s.id === id)
     || SUBJECTS[0];
+  if (found && renamed[found.id]) {
+    return { ...found, name: renamed[found.id], short: renamed[found.id].slice(0, 18) };
+  }
+  return found;
 }
 export function getTopicsForSubject(subjectId) {
-  return [...db.personal.aiTopics, ...db.sharedTopics, ...DEFAULT_TOPICS].filter((t) => t.subjectId === subjectId);
+  const built = loadedTopicsCache[subjectId] || [];
+  return [...db.personal.aiTopics, ...db.sharedTopics, ...built].filter((t) => t.subjectId === subjectId);
 }
 export function getTopicById(id) {
-  return [...db.personal.aiTopics, ...db.sharedTopics, ...DEFAULT_TOPICS].find((t) => t.id === id) || null;
+  const allLoaded = Object.values(loadedTopicsCache).flat();
+  return [...db.personal.aiTopics, ...db.sharedTopics, ...allLoaded].find((t) => t.id === id) || null;
+}
+
+// Управление курсами: переименование, удаление, восстановление
+export function renameCourse(courseId, newName) {
+  const clean = String(newName || '').trim();
+  if (!courseId) return;
+  if (!db.personal.renamedCourses) db.personal.renamedCourses = {};
+  if (clean) db.personal.renamedCourses[courseId] = clean;
+  else delete db.personal.renamedCourses[courseId];
+  savePersonal();
+}
+export function deleteCourse(courseId) {
+  if (!courseId) return;
+  if (!Array.isArray(db.personal.hiddenCourseIds)) db.personal.hiddenCourseIds = [];
+  if (!db.personal.hiddenCourseIds.includes(courseId)) db.personal.hiddenCourseIds.push(courseId);
+  savePersonal();
+}
+export function restoreHiddenCourses() {
+  db.personal.hiddenCourseIds = [];
+  savePersonal();
+}
+
+// Анонимный авторский бейдж («Имя Ф.»)
+export function getPublicAuthorTag() {
+  return formatShortPublicName(db.profile.displayName || db.personal.duMeta?.fullName || db.personal.syncMeta?.canvasUserName || '');
+}
+
+// История диалогов универсального AI-Агента
+export function getAiChats() {
+  if (!Array.isArray(db.personal.aiChats)) db.personal.aiChats = [];
+  return db.personal.aiChats;
+}
+export function createAiChat(title = 'Новый диалог') {
+  const chat = {
+    id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    title: String(title).slice(0, 48),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    messages: [],
+  };
+  getAiChats().unshift(chat);
+  if (db.personal.aiChats.length > 25) db.personal.aiChats = db.personal.aiChats.slice(0, 25);
+  savePersonal();
+  return chat;
+}
+export function saveAiChatMessages(chatId, messages, title) {
+  const list = getAiChats();
+  let chat = list.find((c) => c.id === chatId);
+  if (!chat) {
+    chat = createAiChat(title || 'Диалог');
+  }
+  chat.messages = Array.isArray(messages) ? messages.slice(-40) : [];
+  if (title) chat.title = String(title).slice(0, 48);
+  chat.updatedAt = Date.now();
+  list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  savePersonal();
+  return chat;
+}
+export function deleteAiChat(chatId) {
+  db.personal.aiChats = getAiChats().filter((c) => c.id !== chatId);
+  savePersonal();
+}
+
+// Планы регистрации А / Б / В
+export function saveRegPlan(planKey, codes) {
+  if (!db.personal.regPlans) db.personal.regPlans = { A: [], B: [], C: [] };
+  db.personal.regPlans[planKey] = Array.from(new Set(Array.isArray(codes) ? codes : []));
+  savePersonal();
+}
+export function toggleHideRegSubject(courseCode) {
+  if (!Array.isArray(db.personal.hiddenRegSubjects)) db.personal.hiddenRegSubjects = [];
+  const idx = db.personal.hiddenRegSubjects.indexOf(courseCode);
+  if (idx >= 0) db.personal.hiddenRegSubjects.splice(idx, 1);
+  else db.personal.hiddenRegSubjects.push(courseCode);
+  savePersonal();
 }
 export function savePersonalAITopic(topic) {
   db.personal.aiTopics.unshift(topic);
@@ -843,15 +980,48 @@ export function deletePersonalAITopic(id) {
   savePersonal();
 }
 
-// ── RateMyNarxoz: Преподаватели и честные анонимные отзывы ──
+// ── Преподаватели Narxoz (имя + предмет, без ролей «лектор/практик») ──
+const SUBJECT_COLOR_MAP = {
+  linalg: '#D41333',
+  calc1: '#EA580C',
+  math1004: '#EA580C',
+  math1003: '#F59E0B',
+  algo: '#2563EB',
+  css1002: '#2563EB',
+  ict1214: '#0284C7',
+  ethics: '#7C3AED',
+  english: '#0D9488',
+};
+
 export function getAllTeachers() {
+  const seen = new Set();
   const list = [];
-  for (const s of SUBJECTS) {
-    const base = (s.teachers || []).map((t) => ({ ...t, subjectId: s.id, subjectName: s.name, subjectShort: s.short, color: s.color }));
-    const extra = db.teachersExtra
-      .filter((t) => t.subjectId === s.id)
-      .map((t) => ({ ...t, subjectName: s.name, subjectShort: s.short, color: s.color }));
-    list.push(...base, ...extra);
+  const pushOne = (t) => {
+    const cleanName = String(t.name || '').trim();
+    if (!cleanName) return;
+    const subName = String(t.subjectName || getSubject(t.subjectId)?.name || t.subjectId || 'Предмет').trim();
+    const dedupeKey = `${cleanName.toLowerCase()}|${subName.toLowerCase()}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    list.push({
+      id: t.id,
+      subjectId: t.subjectId || 'other',
+      subjectName: subName,
+      subjectShort: subName.length > 22 ? `${subName.slice(0, 20)}…` : subName,
+      name: cleanName,
+      color: SUBJECT_COLOR_MAP[t.subjectId] || '#D41333',
+    });
+  };
+
+  for (const t of db.teachersExtra || []) {
+    const subMatch = SUBJECTS.find((s) => s.id === t.subjectId);
+    pushOne({
+      ...t,
+      subjectName: t.subjectName || (t.room && t.room !== 'Главный корпус' ? t.room : subMatch?.name || t.subjectId),
+    });
+  }
+  for (const t of CATALOG_TEACHERS) {
+    pushOne(t);
   }
   return list;
 }
@@ -888,13 +1058,16 @@ export function getTeacherStats(teacherId) {
   };
 }
 
-export async function addTeacher({ subjectId, name, role, room }) {
+export async function addTeacher({ subjectId = 'other', subjectName = '', name }) {
+  const cleanName = String(name || '').trim();
+  const cleanSub = String(subjectName || getSubject(subjectId)?.name || 'Дисциплина').trim();
   const item = {
     id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     subjectId,
-    name: String(name || '').trim(),
-    role: String(role || 'Преподаватель').trim(),
-    room: String(room || 'Главный корпус').trim(),
+    subjectName: cleanSub,
+    name: cleanName,
+    role: '',
+    room: cleanSub, // Храним название предмета в room для совместимости с колонками nf2_teachers
   };
   db.teachersExtra.unshift(item);
   write(LS.teachersExtra, db.teachersExtra);
@@ -906,13 +1079,29 @@ export async function addTeacher({ subjectId, name, role, room }) {
         id: item.id,
         subject_id: item.subjectId,
         name: item.name,
-        role: item.role,
-        room: item.room,
+        role: '',
+        room: cleanSub,
         created_by: db.session.user.id,
       },
     }).catch(() => {});
   }
   return item;
+}
+
+export async function adminBulkAddTeachers(entries = []) {
+  const existing = new Set(getAllTeachers().map((t) => `${t.name.toLowerCase()}|${t.subjectName.toLowerCase()}`));
+  let added = 0;
+  for (const e of entries) {
+    const cleanName = String(e.name || '').trim();
+    const cleanSub = String(e.subjectName || '').trim() || 'Дисциплина';
+    if (!cleanName) continue;
+    const key = `${cleanName.toLowerCase()}|${cleanSub.toLowerCase()}`;
+    if (existing.has(key)) continue;
+    existing.add(key);
+    await addTeacher({ subjectId: e.subjectId || 'other', subjectName: cleanSub, name: cleanName });
+    added++;
+  }
+  return added;
 }
 
 export async function submitReview({ teacherId, rating, clarity, difficulty, fairness, wouldTakeAgain, tags, text }) {

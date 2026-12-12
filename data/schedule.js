@@ -1,51 +1,45 @@
-// Предметы, реальные преподаватели и базовое расписание Narxoz Flow 2.0 (специальность IT · Narxoz)
+// Базовый каталог дисциплин и преподавателей Narxoz University (полностью обезличенный — без личного расписания)
 
 export const SUBJECTS = [
   {
     id: 'linalg',
-    code: 'MATH1001-KAZ-4',
+    code: 'MATH1001',
     name: 'Линейная алгебра',
     short: 'Линал',
     icon: 'grid',
-    color: '#C8102E',
+    color: '#D41333',
     credits: 5,
     maxAbsences: 6,
     isCode: false,
-    teachers: [
-      { id: 't-mekebaeva', name: 'Мекебаева Жанат Аблузқызы', role: 'Лектор / Практик', room: 'Главный корпус, 104 / 324' },
-    ],
+    teachers: [],
   },
   {
     id: 'calc1',
-    code: 'MATH1002-KAZ-5',
-    name: 'Математический анализ 1',
-    short: 'Матан 1',
+    code: 'MATH1002',
+    name: 'Математический анализ I',
+    short: 'Матан I',
     icon: 'sigma',
     color: '#EA580C',
     credits: 5,
     maxAbsences: 6,
     isCode: false,
-    teachers: [
-      { id: 't-mananov', name: 'Мананов Бекен Бактыбекович', role: 'Лектор / Практик', room: 'Главный корпус, 215 / 118' },
-    ],
+    teachers: [],
   },
   {
     id: 'algo',
-    code: 'CSS1001-KAZ-3',
+    code: 'CSS1001',
     name: 'Алгоритмизация и программирование',
-    short: 'АиП (Java)',
+    short: 'АиП',
     icon: 'code',
     color: '#2563EB',
     credits: 5,
     maxAbsences: 6,
     isCode: true,
-    teachers: [
-      { id: 't-medetov', name: 'Медетов Ерсултан Есенбекович', role: 'Лектор / Лабораторные', room: 'Главный корпус, 511' },
-    ],
+    teachers: [],
   },
   {
     id: 'ethics',
-    code: 'GED1111-RUS-5',
+    code: 'GED1111',
     name: 'Этические принципы и письмо',
     short: 'Этика',
     icon: 'feather',
@@ -53,13 +47,11 @@ export const SUBJECTS = [
     credits: 5,
     maxAbsences: 4,
     isCode: false,
-    teachers: [
-      { id: 't-aitbaeva', name: 'Айтбаева Айгулим Борангалиевна', role: 'Лектор / Семинары', room: 'Главный корпус, 311' },
-    ],
+    teachers: [],
   },
   {
     id: 'english',
-    code: 'ENL1010-ENG-4',
+    code: 'ENL1010',
     name: 'Иностранный язык',
     short: 'English',
     icon: 'globe',
@@ -67,10 +59,51 @@ export const SUBJECTS = [
     credits: 5,
     maxAbsences: 8,
     isCode: false,
-    teachers: [
-      { id: 't-dzhunisbaeva', name: 'Джунисбаева Сымбат Айбаровна', role: 'Преподаватель', room: 'Главный корпус, 330 / 211' },
-    ],
+    teachers: [],
   },
+];
+
+// Преподаватели Narxoz (имя + предмет, без ролей «лектор/практик»)
+export const CATALOG_TEACHERS = [
+  // Математический анализ II (MATH1004)
+  { id: 't-makulova', subjectId: 'math1004', subjectName: 'Математический анализ II', name: 'Макулова Айымжан Тулегеновна' },
+  { id: 't-mukhametzhanova', subjectId: 'math1004', subjectName: 'Математический анализ II', name: 'Мухаметжанова Жадыра Сайлаубековна' },
+
+  // Иностранный язык (ENL1010)
+  { id: 't-morugova', subjectId: 'english', subjectName: 'Иностранный язык', name: 'Моругова Елена Александровна' },
+  { id: 't-zhumagulova', subjectId: 'english', subjectName: 'Иностранный язык', name: 'Жумагулова Аида Ауезбековна' },
+  { id: 't-murzakulova', subjectId: 'english', subjectName: 'Иностранный язык', name: 'Мурзакулова Алтынай Нурланкызы' },
+  { id: 't-nasyrova', subjectId: 'english', subjectName: 'Иностранный язык', name: 'Насырова Раушан Медхатовна' },
+  { id: 't-abzalbekkyzy', subjectId: 'english', subjectName: 'Иностранный язык', name: 'Абзалбекқызы Айгерім' },
+  { id: 't-zhorobekova', subjectId: 'english', subjectName: 'Иностранный язык', name: 'Жоробекова Динара Замировна' },
+  { id: 't-dzhunisbaeva', subjectId: 'english', subjectName: 'Иностранный язык', name: 'Джунисбаева Сымбат Айбаровна' },
+
+  // Объектно-ориентированное программирование (CSS1002)
+  { id: 't-bekarystankyzy', subjectId: 'css1002', subjectName: 'Объектно-ориентированное программирование', name: 'Бекарыстанқызы Ақбаян' },
+  { id: 't-eslamgaliev', subjectId: 'css1002', subjectName: 'Объектно-ориентированное программирование', name: 'Есламгалиев Тимур Нурланулы' },
+  { id: 't-ordabekov', subjectId: 'css1002', subjectName: 'Объектно-ориентированное программирование', name: 'Ордабеков Азамат Еркінұлы' },
+  { id: 't-zhumazhanov', subjectId: 'css1002', subjectName: 'Объектно-ориентированное программирование', name: 'Жумажанов Багашар Жумажанулы' },
+  { id: 't-medetov-oop', subjectId: 'css1002', subjectName: 'Объектно-ориентированное программирование', name: 'Медетов Ерсултан Есенбекович' },
+
+  // Дискретная математика (MATH1003)
+  { id: 't-sartaev', subjectId: 'math1003', subjectName: 'Дискретная математика', name: 'Сартаев Бауыржан Каирбекович' },
+  { id: 't-uandykova', subjectId: 'math1003', subjectName: 'Дискретная математика', name: 'Уандыкова Мафура Кусмановна' },
+  { id: 't-mananov-dm', subjectId: 'math1003', subjectName: 'Дискретная математика', name: 'Мананов Бекен Бактыбекович' },
+  { id: 't-imataeva', subjectId: 'math1003', subjectName: 'Дискретная математика', name: 'Иматаева Әлия Ерсайынқызы' },
+  { id: 't-meirmanova', subjectId: 'math1003', subjectName: 'Дискретная математика', name: 'Меирманова Улжан Бахытжановна' },
+  { id: 't-mekebaeva-dm', subjectId: 'math1003', subjectName: 'Дискретная математика', name: 'Мекебаева Жанат Аблузқызы' },
+
+  // ИКТ (ICT1214)
+  { id: 't-mirkasimova', subjectId: 'ict1214', subjectName: 'Информационно-коммуникационные технологии', name: 'Миркасимова Толкын Шабденбековна' },
+  { id: 't-akanova', subjectId: 'ict1214', subjectName: 'Информационно-коммуникационные технологии', name: 'Аканова Жадыра Жанабаевна' },
+  { id: 't-zhiger', subjectId: 'ict1214', subjectName: 'Информационно-коммуникационные технологии', name: 'Жігер Алия Жігерқызы' },
+  { id: 't-batyrkhan', subjectId: 'ict1214', subjectName: 'Информационно-коммуникационные технологии', name: 'Батырхан Серік Кермақынұлы' },
+
+  // Базовые осенние дисциплины
+  { id: 't-mekebaeva', subjectId: 'linalg', subjectName: 'Линейная алгебра', name: 'Мекебаева Жанат Аблузқызы' },
+  { id: 't-mananov', subjectId: 'calc1', subjectName: 'Математический анализ I', name: 'Мананов Бекен Бактыбекович' },
+  { id: 't-medetov', subjectId: 'algo', subjectName: 'Алгоритмизация и программирование', name: 'Медетов Ерсултан Есенбекович' },
+  { id: 't-aitbaeva', subjectId: 'ethics', subjectName: 'Этические принципы и письмо', name: 'Айтбаева Айгулим Борангалиевна' },
 ];
 
 export const DAYS = [
@@ -95,34 +128,7 @@ export const REVIEW_TAGS = [
   'Нужно расписывать шаги',
 ];
 
-// Базовое расписание (du.narxoz.kz, пары по 75 минут)
-export const DEFAULT_SCHEDULE = [
-  { id: 'l-mon-1', day: 1, start: '11:00', end: '12:15', subjectId: 'ethics', room: '311', building: 'Главный корпус', teacherId: 't-aitbaeva', type: 'Лекция', canceled: false },
-  { id: 'l-mon-2', day: 1, start: '14:00', end: '15:15', subjectId: 'english', room: '330', building: 'Главный корпус', teacherId: 't-dzhunisbaeva', type: 'Практика', canceled: false },
-  { id: 'l-mon-3', day: 1, start: '15:30', end: '16:45', subjectId: 'english', room: '330', building: 'Главный корпус', teacherId: 't-dzhunisbaeva', type: 'Практика', canceled: false },
-
-  { id: 'l-tue-1', day: 2, start: '08:00', end: '09:15', subjectId: 'calc1', room: '215', building: 'Главный корпус', teacherId: 't-mananov', type: 'Лекция', canceled: false },
-  { id: 'l-tue-2', day: 2, start: '09:30', end: '10:45', subjectId: 'calc1', room: '210', building: 'Главный корпус', teacherId: 't-mananov', type: 'Практика', canceled: false },
-
-  { id: 'l-wed-1', day: 3, start: '08:00', end: '09:15', subjectId: 'linalg', room: '104', building: 'Главный корпус', teacherId: 't-mekebaeva', type: 'Лекция', canceled: false },
-  { id: 'l-wed-2', day: 3, start: '09:30', end: '10:45', subjectId: 'linalg', room: '104', building: 'Главный корпус', teacherId: 't-mekebaeva', type: 'Практика', canceled: false },
-
-  { id: 'l-thu-1', day: 4, start: '11:00', end: '12:15', subjectId: 'algo', room: '511', building: 'Главный корпус', teacherId: 't-medetov', type: 'Лекция', canceled: false },
-  { id: 'l-thu-2', day: 4, start: '12:30', end: '13:45', subjectId: 'algo', room: '511', building: 'Главный корпус', teacherId: 't-medetov', type: 'Практика', canceled: false },
-  { id: 'l-thu-3', day: 4, start: '14:00', end: '15:15', subjectId: 'english', room: '211', building: 'Главный корпус', teacherId: 't-dzhunisbaeva', type: 'Практика', canceled: false },
-  { id: 'l-thu-4', day: 4, start: '15:30', end: '16:45', subjectId: 'english', room: '316', building: 'Главный корпус', teacherId: 't-dzhunisbaeva', type: 'Практика', canceled: false },
-
-  { id: 'l-fri-1', day: 5, start: '08:00', end: '09:15', subjectId: 'linalg', room: '324', building: 'Главный корпус', teacherId: 't-mekebaeva', type: 'Практика', canceled: false },
-  { id: 'l-fri-2', day: 5, start: '11:00', end: '12:15', subjectId: 'calc1', room: '118', building: 'Главный корпус', teacherId: 't-mananov', type: 'Практика', canceled: false },
-
-  { id: 'l-sat-1', day: 6, start: '09:30', end: '10:45', subjectId: 'algo', room: '511', building: 'Главный корпус', teacherId: 't-medetov', type: 'Лабораторная', canceled: false },
-];
-
-// Только реальные отзывы студентов из Supabase (никаких фейковых отзывов про реальных преподавателей!)
+// Полностью чистое начальное расписание и задачи — заполняются из DU/Canvas студента
+export const DEFAULT_SCHEDULE = [];
 export const DEFAULT_REVIEWS = [];
-
-export const DEFAULT_TASKS = [
-  { id: 'hw-1', subjectId: 'linalg', title: 'Kuis 10–12: Координаты, прямая и плоскость', note: 'Повторить формулы поворота осей, обратную матрицу 2×2 и определитель 3×3', due: '2026-12-04', priority: 'high', shared: true },
-  { id: 'hw-2', subjectId: 'algo', title: 'Лабораторная: массивы и сортировка (Java)', note: 'Реализовать сортировку пузырьком и вставками + подсчёт сравнений', due: '2026-12-05', priority: 'med', shared: true },
-  { id: 'hw-3', subjectId: 'calc1', title: 'Практика: производные сложных функций', note: 'Решить 10 задач из методички, повторить таблицу производных', due: '2026-12-07', priority: 'med', shared: true },
-];
+export const DEFAULT_TASKS = [];

@@ -39,7 +39,6 @@
 .btn-soft:hover { filter: brightness(1.04); }
 .btn-secondary {
   background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong);
-  backdrop-filter: blur(12px);
 }
 .btn-secondary:hover { background: var(--surface-2); }
 .btn-ghost { background: var(--surface-2); color: var(--ink); border: 1px solid transparent; }
@@ -145,8 +144,7 @@
 .auth-feat {
   display: flex; align-items: flex-start; gap: 12px;
   padding: 12px 14px; border-radius: var(--r-md);
-  background: var(--surface); border: 1px solid var(--line);
-  backdrop-filter: blur(14px); box-shadow: var(--shadow-xs);
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-xs);
 }
 .auth-feat-ic {
   width: 38px; height: 38px; border-radius: 12px; flex: none;
@@ -155,8 +153,7 @@
   color: var(--fc, var(--crimson-strong));
 }
 .auth-card {
-  background: var(--surface); backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  background: var(--surface);
   border: 1px solid var(--line-strong); border-radius: var(--r-xl);
   padding: 22px; box-shadow: var(--shadow-md);
 }
@@ -225,7 +222,7 @@
   min-height: 36px; padding: 0 13px; border-radius: 999px;
   background: var(--surface); border: 1px solid var(--line-strong);
   color: var(--ink-2); font-size: .83rem; font-weight: 700;
-  transition: all .14s ease;
+  transition: transform .14s ease, opacity .14s ease, border-color .14s ease, background-color .14s ease, color .14s ease;
 }
 .chip.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .chip-tag { background: var(--surface-2); border-color: transparent; }
@@ -264,7 +261,7 @@
 .live-pill {
   display: inline-flex; align-items: center; gap: 7px;
   padding: 5px 12px; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18); backdrop-filter: blur(10px);
+  background: rgba(255, 255, 255, 0.18);
   border: 1px solid rgba(255, 255, 255, 0.18);
   font-size: .74rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
 }
@@ -463,7 +460,7 @@
 
 /* ── Сегментированный контрол ── */
 .seg {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px;
   padding: 4px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line);
 }
 .seg.two { grid-template-columns: 1fr 1fr; }
@@ -471,7 +468,7 @@
 .seg button {
   min-height: 40px; border-radius: calc(var(--r-md) - 5px);
   font-weight: 700; font-size: .83rem; color: var(--ink-2);
-  padding: 0 6px; transition: all .15s ease;
+  padding: 0 6px; transition: transform .15s ease, opacity .15s ease, border-color .15s ease, background-color .15s ease, color .15s ease;
 }
 .seg button.active { background: var(--surface-solid); color: var(--ink); font-weight: 800; box-shadow: var(--shadow-xs); }
 
@@ -528,7 +525,7 @@
 .quiz-opt {
   width: 100%; text-align: left; padding: 14px 16px; border-radius: var(--r-md);
   background: var(--surface); border: 1.5px solid var(--line-strong);
-  font-weight: 650; font-size: .94rem; transition: all .15s ease;
+  font-weight: 650; font-size: .94rem; transition: transform .15s ease, opacity .15s ease, border-color .15s ease, background-color .15s ease, color .15s ease;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
 }
 .quiz-opt:hover:not(:disabled) { border-color: var(--crimson); background: var(--crimson-soft); }
@@ -568,7 +565,7 @@
 .star-pick {
   width: 44px; height: 44px; border-radius: var(--r-sm);
   background: var(--surface-2); color: var(--ink-3);
-  display: grid; place-items: center; font-size: 1.35rem; transition: all .12s ease;
+  display: grid; place-items: center; font-size: 1.35rem; transition: transform .12s ease, opacity .12s ease, border-color .12s ease, background-color .12s ease, color .12s ease;
 }
 .star-pick.on { background: var(--amber-soft); color: var(--amber); }
 
@@ -674,7 +671,6 @@
 /* ── Bottom Sheet + Toast + Confetti ── */
 .sheet-bg {
   position: fixed; inset: 0; z-index: 80; background: rgba(4, 6, 12, .56);
-  backdrop-filter: blur(6px);
   display: flex; align-items: flex-end; justify-content: center;
   opacity: 0; transition: opacity .2s ease;
 }
@@ -739,11 +735,347 @@
   background: var(--crimson-soft); color: var(--crimson-strong);
 }
 .tour-dots { display: inline-flex; align-items: center; gap: 4px; }
-.tour-dots i { width: 5px; height: 5px; border-radius: 999px; background: var(--line-strong); transition: all .2s ease; }
+.tour-dots i { width: 5px; height: 5px; border-radius: 999px; background: var(--line-strong); transition: transform .2s ease, opacity .2s ease, border-color .2s ease, background-color .2s ease, color .2s ease; }
 .tour-dots i.on { width: 16px; background: var(--crimson); }
 
 @media (min-width: 720px) {
   .subjects-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sheet-bg { align-items: center; }
   .sheet { border-radius: var(--r-xl); }
+}
+
+
+/* ============================================================================
+   Narxoz Flow 4.0 — 60fps UI компоненты:
+   Hints, Правая шторка «Мои оценки», Плавающий док (AI-Агент + Мини-Фокус),
+   Двойной блок оценок, Регистрация (А/Б/В), Swap Board, Чаты потоков, Wrapped
+   ============================================================================ */
+
+.sheet-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 12px;
+}
+.sheet-body { display: flex; flex-direction: column; gap: 12px; }
+.toast.success { background: var(--green); color: #fff; }
+.toast.error { background: var(--crimson); color: #fff; }
+
+/* ── Контекстные подсказки ── */
+.nf-hint {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 10px 12px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px dashed var(--line-strong);
+  font-size: .82rem; line-height: 1.45; color: var(--ink-2);
+}
+.nf-hint-compact { padding: 8px 10px; font-size: .78rem; }
+.nf-hint-ic {
+  width: 22px; height: 22px; border-radius: 7px; flex: none;
+  display: grid; place-items: center;
+  background: var(--crimson-soft); color: var(--crimson-strong);
+}
+
+/* ── Компактный двойной блок оценок на «Сегодня» ── */
+.today-grades-duo {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+}
+@media (min-width: 640px) {
+  .today-grades-duo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.rk-mini-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 11px; border-radius: var(--r-sm);
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.rk-mini-pills { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.rk-pill {
+  font-family: var(--font-mono); font-size: .72rem; font-weight: 800;
+  padding: 2px 7px; border-radius: 7px;
+  background: var(--surface-solid); border: 1px solid var(--line); color: var(--ink);
+}
+.rk-pill.ok { border-color: color-mix(in srgb, var(--green) 36%, transparent); color: var(--green); }
+.rk-pill.warn { border-color: color-mix(in srgb, var(--amber) 36%, transparent); color: var(--amber); }
+.rk-pill.bad { border-color: var(--crimson-border); color: var(--crimson-strong); }
+
+/* ── Правая шторка «Мои оценки» (стиль Canvas + живой % + GPA) ── */
+.drawer-bg {
+  position: fixed; inset: 0; z-index: 82;
+  background: rgba(2, 2, 4, 0.72);
+  display: flex; justify-content: flex-end;
+  opacity: 0; transition: opacity .18s ease;
+}
+.drawer-bg.open { opacity: 1; }
+.drawer {
+  width: min(440px, 94vw); height: 100dvh; overflow-y: auto;
+  background: var(--surface-solid); border-left: 1px solid var(--line-strong);
+  padding: calc(14px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 14px;
+  transform: translateX(100%); transition: transform .22s cubic-bezier(.2, .9, .2, 1);
+  contain: layout style;
+}
+.drawer-bg.open .drawer { transform: none; }
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--line);
+}
+.grade-drawer-row {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 13px 14px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-left: 3.5px solid var(--course-col, var(--crimson));
+  text-align: left; width: 100%;
+  transition: transform .12s ease, border-color .14s ease;
+}
+.grade-drawer-row:hover { border-color: var(--line-strong); transform: translateX(-2px); }
+.grade-drawer-top {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+}
+.grade-drawer-pct {
+  font-family: var(--font-mono); font-size: 1.25rem; font-weight: 900;
+}
+
+/* ── Правый нижний плавающий док: Мини-Фокус + Универсальный AI-Агент ── */
+.fab-dock {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 14px);
+  z-index: 65;
+  display: flex; align-items: center; gap: 8px;
+}
+@media (min-width: 960px) {
+  .fab-dock { bottom: 22px; right: 24px; }
+}
+.fab-btn {
+  height: 46px; padding: 0 14px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  font-weight: 800; font-size: .84rem;
+  box-shadow: var(--shadow-md);
+  transition: transform .13s ease, opacity .14s ease;
+}
+.fab-btn:active { transform: scale(.93); }
+.fab-focus {
+  min-width: 46px; padding: 0 12px;
+  background: var(--surface-solid); color: var(--ink);
+  border: 1px solid var(--line-strong);
+}
+.fab-focus.running {
+  border-color: var(--crimson); color: var(--crimson-strong);
+}
+.fab-ai {
+  background: var(--ai-grad); color: #fff; border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+/* Плавающая панель универсального AI-Агента */
+.ai-float-panel {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 68px);
+  z-index: 70;
+  width: min(410px, calc(100vw - 24px));
+  height: min(560px, 72dvh);
+  background: var(--surface-solid); border: 1px solid var(--line-strong);
+  border-radius: var(--r-xl); box-shadow: var(--shadow-md);
+  display: flex; flex-direction: column; overflow: hidden;
+  contain: layout style;
+}
+@media (min-width: 960px) {
+  .ai-float-panel { bottom: 78px; right: 24px; }
+}
+.ai-panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 12px 14px; border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.ai-panel-msgs {
+  flex: 1; overflow-y: auto; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ai-bubble {
+  max-width: 88%; padding: 10px 13px; border-radius: 15px;
+  font-size: .88rem; line-height: 1.48; white-space: pre-wrap; word-break: break-word;
+}
+.ai-bubble.user {
+  align-self: flex-end; background: var(--crimson); color: #fff; border-bottom-right-radius: 5px;
+}
+.ai-bubble.bot {
+  align-self: flex-start; background: var(--surface-2); color: var(--ink);
+  border: 1px solid var(--line); border-bottom-left-radius: 5px;
+}
+.ai-panel-foot {
+  padding: 10px 12px; border-top: 1px solid var(--line); background: var(--surface-solid);
+  display: flex; gap: 7px; align-items: flex-end;
+}
+.ai-panel-foot textarea {
+  flex: 1; min-height: 40px; max-height: 100px; resize: none;
+  padding: 9px 11px; border-radius: 12px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  font-size: .9rem; line-height: 1.35;
+}
+.ai-history-list {
+  flex: 1; overflow-y: auto; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.ai-hist-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  text-align: left; width: 100%;
+}
+.ai-hist-item.active { border-color: var(--crimson); background: var(--crimson-soft); }
+
+/* Компактный поповер Мини-Фокуса */
+.focus-float-pop {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 68px);
+  z-index: 70;
+  width: min(320px, calc(100vw - 24px));
+  background: var(--surface-solid); border: 1px solid var(--line-strong);
+  border-radius: var(--r-xl); box-shadow: var(--shadow-md);
+  padding: 14px; display: flex; flex-direction: column; gap: 11px;
+}
+@media (min-width: 960px) {
+  .focus-float-pop { bottom: 78px; right: 24px; }
+}
+.mini-timer-clock {
+  font-family: var(--font-mono); font-size: 2.3rem; font-weight: 900;
+  text-align: center; letter-spacing: -.03em; line-height: 1.05;
+}
+
+/* ── Live DU Up-Detector бейдж ── */
+.du-status-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; border-radius: var(--r-md);
+  background: var(--surface); border: 1px solid var(--line);
+}
+.du-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.du-dot.up { background: var(--green); }
+.du-dot.slow { background: var(--amber); }
+.du-dot.down { background: var(--crimson); }
+
+/* ── Конструктор регистрации (недельная сетка + Swap Board + Чат потока) ── */
+.reg-week-grid {
+  display: grid; grid-template-columns: repeat(6, minmax(120px, 1fr));
+  gap: 8px; overflow-x: auto; padding-bottom: 6px;
+}
+.reg-day-col {
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: var(--r-md); padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  min-height: 140px;
+}
+.reg-slot-pill {
+  padding: 7px 8px; border-radius: 10px; font-size: .75rem; line-height: 1.3;
+  background: var(--surface-solid); border: 1px solid var(--line);
+  border-left: 3px solid var(--crimson);
+}
+.reg-slot-pill.conflict {
+  border-color: var(--crimson); background: var(--crimson-soft);
+}
+.stream-chat-box {
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: 360px; overflow-y: auto; padding: 10px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-md);
+}
+.stream-msg {
+  padding: 9px 11px; border-radius: 12px; background: var(--surface-solid);
+  border: 1px solid var(--line); font-size: .88rem;
+}
+.stream-msg.mine { border-color: var(--crimson-border); background: var(--crimson-soft); }
+
+/* ── Карточка Narxoz Semester Wrapped ── */
+.wrapped-card {
+  padding: 24px 20px; border-radius: var(--r-xl);
+  background: linear-gradient(155deg, #16040A 0%, #050508 55%, #0D0818 100%);
+  border: 1px solid var(--crimson-border); color: #F4F4F6;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.wrapped-stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wrapped-stat {
+  padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+
+/* ── 4.0 Layout & Component Aliases (Row/Stack/KPI/Ring/DayBar/TaskRow/Campus) ── */
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.stack-xs { display: flex; flex-direction: column; gap: 7px; }
+.sm { font-size: .86rem; }
+.center { text-align: center; }
+.card-flat { box-shadow: none !important; }
+.badge-soft { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.btn-xs { min-height: 32px; min-width: 32px; padding: 0 10px; border-radius: 10px; font-size: .78rem; font-weight: 750; }
+.chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.empty-box { padding: 20px 14px; text-align: center; border-radius: var(--r-md); background: var(--surface-2); border: 1px dashed var(--line-strong); }
+
+/* SVG Ring Wrap (идеальное центрирование цифры внутри кольца) */
+.ring-wrap { position: relative; display: inline-grid; place-items: center; flex: none; }
+.ring-wrap svg { display: block; }
+.ring-bg { fill: none; stroke: var(--ring-track); }
+.ring-label {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; line-height: 1.05; pointer-events: none;
+}
+.ring-label span { font-size: .82rem; font-weight: 900; color: var(--ink); }
+.ring-label small { font-size: .62rem; font-weight: 750; color: var(--ink-3); margin-top: 1px; }
+
+/* KPI Strip на «Сегодня» (3 ровных Bento-карточки) */
+.kpi-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.kpi-tile {
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  padding: 12px 13px; border-radius: var(--r-lg);
+  background: var(--surface); border: 1px solid var(--line);
+  transition: transform .13s ease, border-color .14s ease;
+  min-width: 0;
+}
+.kpi-tile:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.kpi-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.kpi-txt strong { font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 520px) {
+  .kpi-tile { flex-direction: column; text-align: center; gap: 6px; padding: 11px 8px; }
+}
+
+/* Горизонтальная лента дней недели (Пн–Сб) */
+.day-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.day-bar .day-pill { min-height: 44px; border-radius: var(--r-sm); }
+
+/* Карточка задания (Task Row + Checkbox) */
+.task-row {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 13px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.task-row.done { opacity: .58; }
+.task-row.done strong { text-decoration: line-through; }
+.check-box {
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px;
+  border-radius: 8px; flex: none; margin-top: 1px;
+  border: 1.8px solid var(--line-strong); background: var(--surface-solid);
+  color: transparent; display: grid; place-items: center;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+.check-box:hover { border-color: var(--crimson); }
+.check-box.on { background: var(--green); border-color: var(--green); color: #fff; }
+.due-late { background: var(--crimson-soft) !important; color: var(--crimson-strong) !important; border-color: var(--crimson-border) !important; }
+.due-soon { background: var(--amber-soft) !important; color: var(--amber) !important; }
+
+/* Синхронизация и Кампус в Профиле */
+.sync-service-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 13px 14px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.campus-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+@media (min-width: 720px) { .campus-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.campus-tile {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 12px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--line);
+  transition: border-color .14s ease, transform .12s ease;
+}
+.campus-tile:hover { border-color: var(--crimson-border); transform: translateY(-1px); }
+
+@media (max-width: 600px) {
+  .seg { display: flex; overflow-x: auto; scrollbar-width: none; }
+  .seg::-webkit-scrollbar { display: none; }
+  .seg button { flex: 1 0 auto; padding: 0 11px; white-space: nowrap; }
 }

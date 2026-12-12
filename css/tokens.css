@@ -24,8 +24,8 @@ html[data-theme="spatial"] {
   --surface-solid: #EFECE5;
   --surface-2: #E5E1D8;
   --surface-3: #D8D3C7;
-  --bar-bg: rgba(226, 223, 215, 0.88);
-  --card-rim: inset 0 1px 0 rgba(255, 253, 248, 0.55);
+  --bar-bg: rgba(226, 223, 215, 0.96);
+  --card-rim: inset 0 1px 0 rgba(255, 253, 248, 0.48);
 
   --line: rgba(28, 25, 23, 0.10);
   --line-strong: rgba(28, 25, 23, 0.18);
@@ -79,7 +79,7 @@ html[data-theme="obsidian"] {
   --surface-solid: #0A0A0C;
   --surface-2: #121215;
   --surface-3: #1A1A1E;
-  --bar-bg: rgba(4, 4, 6, 0.88);
+  --bar-bg: rgba(4, 4, 6, 0.96);
   --card-rim: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 
   --line: rgba(255, 255, 255, 0.075);

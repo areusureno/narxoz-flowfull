@@ -1,7 +1,7 @@
 {
-  "name": "Narxoz Flow 3.0 — Student OS",
+  "name": "Narxoz Flow 4.0 — Student OS",
   "short_name": "Narxoz Flow",
-  "description": "Расписание, синхронизация Canvas и DU, горящие ДЗ, AI-тьютор и конспекты, Банк РК, GPA и Focus 2.0.",
+  "description": "Живые оценки Canvas и DU, конструктор регистрации (План А/Б/В), Swap Board, чаты потоков, Банк РК и AI-агент.",
   "lang": "ru",
   "start_url": "./#today",
   "scope": "./",

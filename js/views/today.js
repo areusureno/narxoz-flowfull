@@ -1,750 +1,540 @@
-// Экран 1: «Сегодня» (Пульт 3.0) — Live Activity, Академический пульс, 3 кольца KPI, Пары/Экзамены, .ics и AI-скан
+// Вкладка «Сегодня» (Narxoz Flow 4.0):
+// - Сохраняет фирменный дизайн расписания и Bento-сетки
+// - Удалён нижний фиолетовый баннер (со скрина 3) и блок срочных новостей
+// - Горящие ДЗ Canvas строго по дате сдачи + принудительная кнопка 🔄 обновить
+// - Компактный двойной блок: «Последние оценки Canvas» рядом с «Оценки рубежек»
+// - Полная локализация RU / KZ / EN и контекстные подсказки
 import { DAYS } from '../../data/schedule.js';
 import {
-  db, isAuthenticated, getSchedule, isUsingCustomSchedule, upsertPersonalLesson, deletePersonalLesson,
-  replacePersonalSchedule, resetPersonalSchedule, encodeScheduleShare, decodeScheduleShare,
-  getSubject, getTeacherById, getTeachersForSubject,
-  getAllTasks, isTaskDone, toggleTaskDone, computeSemesterGPA, getFocusStreak,
+  db, getSchedule, getAllTasks, isTaskDone, toggleTaskDone,
+  computeSemesterGPA, upsertPersonalLesson, deletePersonalLesson,
 } from '../db.js';
-import { getCourses } from '../courses.js';
-import { isCanvasConnected, openCanvasConnectSheet, refreshCanvasSync } from '../connectors/canvas.js';
+import { getCourses, getCourseById, getCourseMetrics } from '../courses.js';
+import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet, formatRelativeSync } from '../connectors/canvas.js';
 import { isDuConnected, openDuConnectSheet } from '../connectors/du.js';
-import { openHomeworkHelperSheet } from './tasks.js';
+import { explainHomeworkAI } from '../ai.js';
 import { icon } from '../icons.js';
 import { t, getLang } from '../i18n.js';
-import { esc, showToast, openSheet, closeSheet, formatDue, isBurningTask, celebrateConfetti, renderRingSVG } from '../ui.js';
-import { generateScheduleICS, downloadTextFile } from '../ics.js';
-import { parseScheduleScreenshotAI } from '../ai.js';
+import {
+  esc, formatDue, isBurningTask, showToast, openSheet, closeSheet,
+  renderRingSVG, renderHintBox,
+} from '../ui.js';
+import { openGradesDrawer, updateTopGradesBadge } from '../widgets/grades-drawer.js';
 import { haptic } from '../telegram.js';
 
 let selectedDay = (() => {
   const d = new Date().getDay();
   return d === 0 ? 1 : d;
 })();
-let schedMode = 'classes'; // 'classes' | 'exams'
 
 function toMin(hhmm) {
   const [h, m] = String(hhmm || '00:00').split(':').map(Number);
   return (h || 0) * 60 + (m || 0);
 }
 
-function greetingText() {
-  const h = new Date().getHours();
-  if (h < 12) return t('greet.morning');
-  if (h < 18) return t('greet.day');
-  return t('greet.evening');
+function nowMin() {
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
 }
 
-function dayShortLabel(d) {
+function todayDow() {
+  return new Date().getDay(); // 0=Вс, 1..6=Пн..Сб
+}
+
+function dayLabel(d) {
   const lang = getLang();
-  if (lang === 'kz') return d.kz;
-  if (lang === 'en') return d.en;
-  return d.short;
+  return lang === 'kz' ? d.kz : lang === 'en' ? d.en : d.short;
 }
 
-function buildLiveCardHtml() {
-  const now = new Date();
-  const realDow = now.getDay();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const schedule = getSchedule();
-
-  if (realDow === 0) {
-    const monFirst = schedule
-      .filter((l) => l.day === 1 && !l.canceled)
-      .sort((a, b) => toMin(a.start) - toMin(b.start))[0];
-    const sub = monFirst ? getSubject(monFirst.subjectId) : null;
-    return `
-      <div class="live-card">
-        <div class="live-top">
-          <span class="live-pill">${icon('sparkles', 13)} ${esc(t('today.sunday'))}</span>
-          <span class="mono xs" style="font-weight:800;opacity:.92">Narxoz Flow 3.0</span>
-        </div>
-        <h2>Отдыхай и набирайся сил</h2>
-        <div class="live-meta">
-          ${monFirst && sub
-            ? `<span>${icon('clock', 15)} Ближайшая пара: Пн ${esc(monFirst.start)} — ${esc(sub.short)} (ауд. ${esc(monFirst.room)})</span>`
-            : `<span>Повтори пару флеш-карточек или проверь дедлайны Canvas.</span>`}
-        </div>
-      </div>
-    `;
+function getLiveStatus() {
+  const dow = todayDow();
+  if (dow === 0) {
+    return { kind: 'done', pill: t('today.sunday'), title: t('today.sunday'), sub: t('live.doneSub'), pct: 100 };
   }
-
-  const todayLessons = schedule
-    .filter((l) => l.day === realDow && !l.canceled)
+  const lessons = getSchedule()
+    .filter((l) => Number(l.day) === dow && !l.canceled)
     .sort((a, b) => toMin(a.start) - toMin(b.start));
+  const cur = nowMin();
 
-  const liveNow = todayLessons.find((l) => nowMin >= toMin(l.start) && nowMin < toMin(l.end));
-  const nextUp = !liveNow ? todayLessons.find((l) => toMin(l.start) > nowMin) : null;
-
-  if (liveNow) {
-    const sub = getSubject(liveNow.subjectId);
-    const teacher = getTeacherById(liveNow.teacherId);
-    const total = Math.max(1, toMin(liveNow.end) - toMin(liveNow.start));
-    const passed = nowMin - toMin(liveNow.start);
-    const left = Math.max(1, total - passed);
-    const pct = Math.min(100, Math.max(4, Math.round((passed / total) * 100)));
-    return `
-      <a class="live-card" href="#learn/${sub.id}">
-        <div class="live-top">
-          <span class="live-pill"><span class="live-dot"></span> ${esc(t('live.now'))}</span>
-          <span class="mono small" style="font-weight:850">осталось ${left} мин</span>
-        </div>
-        <h2>${esc(sub.name)}</h2>
-        <div class="live-meta">
-          <span>${icon('mapPin', 15)} Ауд. ${esc(liveNow.room)}</span>
-          <span>${icon('clock', 15)} ${esc(liveNow.start)}–${esc(liveNow.end)}</span>
-          ${teacher ? `<span>${icon('user', 15)} ${esc(teacher.name)}</span>` : ''}
-        </div>
-        <div class="live-progress"><span style="width:${pct}%"></span></div>
-      </a>
-    `;
+  for (const l of lessons) {
+    const s = toMin(l.start);
+    const e = toMin(l.end);
+    const c = getCourseById(l.subjectId);
+    if (cur >= s && cur < e) {
+      const pct = Math.min(100, Math.max(4, Math.round(((cur - s) / Math.max(1, e - s)) * 100)));
+      return {
+        kind: 'live',
+        pill: t('live.now'),
+        title: c?.name || l.subjectId,
+        sub: `${l.start}–${l.end} · ${l.room || 'Narxoz'} · ${e - cur} мин`,
+        pct,
+      };
+    }
+    if (cur < s) {
+      return {
+        kind: 'next',
+        pill: t('live.next'),
+        title: c?.name || l.subjectId,
+        sub: `${l.start}–${l.end} · ${l.room || 'Narxoz'} (через ${s - cur} мин)`,
+        pct: 0,
+      };
+    }
   }
+  return {
+    kind: 'done',
+    pill: t('live.done'),
+    title: lessons.length ? t('live.doneTitle') : t('today.noLessons'),
+    sub: lessons.length ? t('live.doneSub') : t('today.noLessonsSub'),
+    pct: 100,
+  };
+}
 
-  if (nextUp) {
-    const sub = getSubject(nextUp.subjectId);
-    const teacher = getTeacherById(nextUp.teacherId);
-    const wait = toMin(nextUp.start) - nowMin;
-    const waitTxt = wait >= 60 ? `через ${Math.floor(wait / 60)} ч ${wait % 60} м` : `через ${wait} мин`;
-    return `
-      <a class="live-card" href="#learn/${sub.id}">
-        <div class="live-top">
-          <span class="live-pill">${icon('clock', 13)} ${esc(t('live.next'))}</span>
-          <span class="mono small" style="font-weight:850">${waitTxt}</span>
-        </div>
-        <h2>${esc(sub.name)}</h2>
-        <div class="live-meta">
-          <span>${icon('mapPin', 15)} Ауд. ${esc(nextUp.room)}</span>
-          <span>${icon('clock', 15)} ${esc(nextUp.start)}–${esc(nextUp.end)}</span>
-          ${teacher ? `<span>${icon('user', 15)} ${esc(teacher.name)}</span>` : ''}
-        </div>
-      </a>
-    `;
-  }
-
-  return `
-    <div class="live-card">
-      <div class="live-top">
-        <span class="live-pill">${icon('check', 13)} ${esc(t('live.done'))}</span>
-        <span class="mono xs" style="font-weight:800;opacity:.92">Narxoz 3.0</span>
-      </div>
-      <h2>${esc(t('live.doneTitle'))}</h2>
-      <div class="live-meta"><span>Открой «Курсы», чтобы прогнать What-If оценки или SRS-карточки.</span></div>
+function buildLiveCardHtml(st) {
+  return `<div class="live-card" id="today-live-card">
+    <div class="row-between" style="gap:8px;flex-wrap:wrap">
+      <span class="live-pill">
+        ${st.kind === 'live' ? '<i class="live-dot"></i>' : icon('check', 13)}
+        <span>${esc(st.pill)}</span>
+      </span>
+      <span class="mono xs" style="opacity:.82">Narxoz 4.0</span>
     </div>
-  `;
+    <h2 style="margin-top:12px;font-size:1.38rem;line-height:1.18">${esc(st.title)}</h2>
+    <p class="sm" style="margin-top:5px;opacity:.88">${esc(st.sub)}</p>
+    ${st.kind === 'live' ? `<div class="live-progress"><span style="width:${st.pct}%"></span></div>` : ''}
+  </div>`;
 }
 
 export function refreshTodayLiveCard() {
-  const slot = document.getElementById('live-card-slot');
-  if (slot) slot.innerHTML = buildLiveCardHtml();
+  const el = document.getElementById('today-live-card');
+  if (!el) return;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = buildLiveCardHtml(getLiveStatus());
+  if (wrap.firstElementChild) el.replaceWith(wrap.firstElementChild);
 }
 
-export function renderToday(container, ctx = {}) {
-  const now = new Date();
-  const realDow = now.getDay();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const schedule = getSchedule();
-  const dayLessons = schedule
-    .filter((l) => l.day === selectedDay)
+function openLessonEditor(existing, onSaved) {
+  const courses = getCourses();
+  const isEdit = Boolean(existing);
+  const l = existing || {
+    id: `l-${Date.now()}`,
+    day: selectedDay,
+    start: '09:30',
+    end: '10:45',
+    subjectId: courses[0]?.id || 'linalg',
+    room: '',
+    type: 'Лекция',
+  };
+
+  openSheet(isEdit ? 'Редактировать пару' : 'Добавить пару', `
+    <form class="stack" id="le-form">
+      <div class="field">
+        <label>Дисциплина</label>
+        <select class="input" name="subjectId">
+          ${courses.map((c) => `<option value="${esc(c.id)}" ${l.subjectId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="row" style="gap:10px">
+        <div class="field" style="flex:1">
+          <label>День</label>
+          <select class="input" name="day">
+            ${DAYS.map((d) => `<option value="${d.id}" ${Number(l.day) === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" style="flex:1">
+          <label>Аудитория</label>
+          <input class="input" name="room" value="${esc(l.room || '')}" placeholder="Напр. 304">
+        </div>
+      </div>
+      <div class="row" style="gap:10px">
+        <div class="field" style="flex:1">
+          <label>Начало</label>
+          <input class="input mono" type="time" name="start" value="${esc(l.start || '09:30')}" required>
+        </div>
+        <div class="field" style="flex:1">
+          <label>Конец</label>
+          <input class="input mono" type="time" name="end" value="${esc(l.end || '10:45')}" required>
+        </div>
+      </div>
+      <div class="row" style="gap:8px;margin-top:4px">
+        <button type="submit" class="btn btn-primary" style="flex:1">Сохранить</button>
+        ${isEdit ? `<button type="button" class="btn btn-danger" id="le-del">${icon('trash', 15)}</button>` : ''}
+      </div>
+    </form>
+  `, (box, close) => {
+    box.querySelector('#le-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.currentTarget);
+      upsertPersonalLesson({
+        ...l,
+        subjectId: String(fd.get('subjectId')),
+        day: Number(fd.get('day')),
+        start: String(fd.get('start')),
+        end: String(fd.get('end')),
+        room: String(fd.get('room') || '').trim(),
+      });
+      close();
+      showToast('Пара сохранена', 'success');
+      if (onSaved) onSaved();
+    });
+    box.querySelector('#le-del')?.addEventListener('click', () => {
+      deletePersonalLesson(l.id);
+      close();
+      showToast('Пара удалена');
+      if (onSaved) onSaved();
+    });
+  });
+}
+
+function openHomeworkAiSheet(task) {
+  const course = getCourseById(task.subjectId);
+  openSheet('✨ AI-разбор ДЗ', `
+    <div class="stack" id="hw-ai-box">
+      <div class="card card-flat" style="padding:12px;background:var(--surface-2)">
+        <div class="xs muted">${esc(course?.name || '')}</div>
+        <strong>${esc(task.title)}</strong>
+        ${task.due ? `<div class="xs muted mono" style="margin-top:4px">⏰ ${esc(task.due)}${task.dueTime ? ` ${esc(task.dueTime)}` : ''}</div>` : ''}
+      </div>
+      <div class="center muted sm" style="padding:18px 0">✨ Gemini разбирает задание…</div>
+    </div>
+  `, async (box) => {
+    const out = box.querySelector('#hw-ai-box');
+    try {
+      const res = await explainHomeworkAI({
+        subjectName: course?.name || '',
+        title: task.title,
+        note: task.note || '',
+        due: task.due || '',
+      });
+      out.innerHTML = `
+        <div class="card card-flat" style="padding:12px;background:var(--surface-2)">
+          <div class="row-between">
+            <strong>${esc(task.title)}</strong>
+            <span class="badge badge-soft mono">${esc(res.timeEstimate)}</span>
+          </div>
+          <p class="sm" style="margin-top:6px">${esc(res.summary)}</p>
+        </div>
+        ${res.steps.length ? `<div class="stack-xs"><strong class="sm">План действий:</strong><ol class="exam-q-list">${res.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></div>` : ''}
+        ${res.hints.length ? `<div class="stack-xs"><strong class="sm">Формулы и подсказки:</strong><ul class="exam-q-list">${res.hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
+        ${res.pitfalls.length ? `<div class="stack-xs"><strong class="sm">За что снимают баллы:</strong><ul class="exam-q-list">${res.pitfalls.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
+      `;
+    } catch (err) {
+      out.innerHTML = `<div class="nf-hint">⚠️ ${esc(err.message || 'Ошибка AI')}</div>`;
+    }
+  });
+}
+
+export function renderToday(root) {
+  const courses = getCourses();
+  const metrics = courses.map((c) => getCourseMetrics(c.id));
+  const gpa = computeSemesterGPA();
+  const syncMeta = db.personal.syncMeta || {};
+  const live = getLiveStatus();
+
+  // Все открытые задачи, отсортированные строго по ближайшей дате сдачи
+  const openTasks = getAllTasks()
+    .filter((tk) => !isTaskDone(tk.id))
+    .sort((a, b) => {
+      const aMiss = a.submissionState === 'missing' ? 0 : 1;
+      const bMiss = b.submissionState === 'missing' ? 0 : 1;
+      if (aMiss !== bMiss) return aMiss - bMiss;
+      return `${a.due || '9999-99-99'} ${a.dueTime || '23:59'}`.localeCompare(`${b.due || '9999-99-99'} ${b.dueTime || '23:59'}`);
+    });
+  const hotTasks = openTasks.filter(isBurningTask);
+  const displayHot = (hotTasks.length ? hotTasks : openTasks).slice(0, 6);
+
+  // Последние оценки из Canvas
+  const recentFb = Array.isArray(db.personal.recentFeedback) ? db.personal.recentFeedback.slice(0, 5) : [];
+
+  // Уникальные ближайшие экзамены
+  const seenEx = new Set();
+  const exams = (Array.isArray(db.personal.exams) ? db.personal.exams : [])
+    .filter((ex) => {
+      const k = `${ex.subjectId || ''}|${String(ex.title || '').toLowerCase().trim()}`;
+      if (seenEx.has(k)) return false;
+      seenEx.add(k);
+      return true;
+    })
+    .sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')))
+    .slice(0, 4);
+
+  const dayLessons = getSchedule()
+    .filter((l) => Number(l.day) === selectedDay && !l.canceled)
     .sort((a, b) => toMin(a.start) - toMin(b.start));
 
-  const allOpenTasks = getAllTasks().filter((tk) => !isTaskDone(tk.id));
-  const burningTasks = allOpenTasks.filter(isBurningTask);
-  const upcomingTasks = [...allOpenTasks]
-    .sort((a, b) => {
-      const ba = isBurningTask(a) ? 0 : 1;
-      const bb = isBurningTask(b) ? 0 : 1;
-      if (ba !== bb) return ba - bb;
-      return (a.due || '9999').localeCompare(b.due || '9999');
-    })
-    .slice(0, 5);
-
-  const gpaInfo = computeSemesterGPA();
-  const streak = getFocusStreak();
-  const syncMeta = db.personal.syncMeta || {};
-  const dateLabel = now.toLocaleDateString(getLang() === 'en' ? 'en-US' : 'ru-RU', {
-    weekday: 'long', day: 'numeric', month: 'long',
-  });
-
-  // Собираем экзамены из синхронизации DU/Canvas + задачи с меткой экзамена (без дублей!)
-  const seenExamKeys = new Set();
-  const examItems = [];
-  const pushExam = (ex) => {
-    const key = `${ex.subjectId}|${String(ex.title || '').trim().toLowerCase()}`;
-    if (seenExamKeys.has(key)) return;
-    seenExamKeys.add(key);
-    examItems.push(ex);
-  };
-  for (const ex of Array.isArray(db.personal.exams) ? db.personal.exams : []) pushExam(ex);
-  for (const tk of getAllTasks()) {
-    if (/емтихан|exam|final|экзамен|қорытынды/i.test(tk.title)) {
-      pushExam({
-        id: tk.id,
-        subjectId: tk.subjectId,
-        title: tk.title,
-        date: tk.due || '',
-        time: tk.dueTime || '',
-        room: tk.note || 'Canvas / DU',
-        source: tk.source === 'canvas' ? 'Canvas' : 'План',
-      });
-    }
-  }
-
-  const recentFeedback = Array.isArray(db.personal.recentFeedback) ? db.personal.recentFeedback.slice(0, 3) : [];
-
-  container.innerHTML = `
-    <div class="view-in stack">
-      ${!isAuthenticated() ? `
-        <div class="guest-strip">
-          <div class="row" style="gap:8px">
-            <span class="badge badge-crimson">Без аккаунта</span>
-            <span class="xs muted">Войди по эске или Google для облачного синка Canvas и DU</span>
-          </div>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-guest-login">${icon('logIn', 14)} Войти</button>
-        </div>` : ''}
-
-      <div class="between" style="flex-wrap:wrap">
+  const renderPage = () => {
+    root.innerHTML = `<div class="view-in stack">
+      <!-- Шапка недели -->
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
         <div>
-          <p class="eyebrow">${esc(dateLabel)}</p>
-          <h1>${esc(greetingText())}, ${esc(db.profile.displayName || 'студент')}</h1>
+          <div class="eyebrow">${esc(t('today.week'))} ${esc(syncMeta.weekNumber || 15)} · ${esc(syncMeta.semester || '2026-2027')}</div>
+          <h1 style="margin-top:2px">${esc(db.profile.major && db.profile.major !== 'Бакалавриат · Narxoz' ? db.profile.major : t('today.defaultMajor'))}</h1>
         </div>
-        <div class="row" style="gap:7px">
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-sched-tools">${icon('sliders', 15)} ${esc(t('today.addLesson'))}</button>
-          <button type="button" class="btn btn-sm btn-soft" id="btn-export-ics" title="Добавить в Apple/Google Calendar">${icon('download', 15)} .ics</button>
-        </div>
-      </div>
-
-      <!-- Академический пульс + статус подключений DU / Canvas -->
-      <div class="pulse-bar">
-        <div class="row" style="gap:8px">
-          <span class="badge badge-crimson mono">Неделя ${syncMeta.weekNumber || 15}</span>
-          <span class="xs muted">${esc(syncMeta.semester || 'Осень 2026-2027')} · ${esc(db.profile.major || '6В06301 · 1 курс')}</span>
-        </div>
-        <div class="row" style="gap:6px">
-          <button type="button" class="sync-pill" id="btn-pulse-canvas" title="Живая синхронизация canvas.narxoz.kz">
-            <span class="sync-dot ${isCanvasConnected() ? 'on' : ''}"></span> Canvas
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-xs btn-soft" id="td-force-canvas" title="${esc(t('today.refresh'))}">
+            ${icon('rotate', 13)} <span>Canvas</span>
           </button>
-          <button type="button" class="sync-pill" id="btn-pulse-du" title="Живая синхронизация du.narxoz.kz">
-            <span class="sync-dot ${isDuConnected() ? 'on' : ''}"></span> DU
+          <button type="button" class="btn btn-xs btn-soft" id="td-open-du">
+            ${icon('zap', 13)} <span>DU</span>
           </button>
         </div>
       </div>
 
-      ${db.banner ? `
-        <div class="announce-bar" role="status">
-          <span style="color:var(--crimson-strong);margin-top:2px">${icon('megaphone', 20)}</span>
-          <div><strong>Объявление потока</strong>${esc(db.banner)}</div>
-        </div>` : ''}
+      ${buildLiveCardHtml(live)}
+
+      <!-- Компактные KPI-кольца (Горит ДЗ · GPA · Курсы) -->
+      <div class="kpi-strip">
+        <button type="button" class="kpi-tile" id="kpi-hot-btn">
+          ${renderRingSVG({ pct: Math.min(100, hotTasks.length * 20), size: 46, stroke: 4.5, color: hotTasks.length ? 'var(--crimson)' : 'var(--green)', label: String(hotTasks.length) })}
+          <div class="kpi-txt">
+            <strong>${esc(t('kpi.hot'))}</strong>
+            <span class="xs muted">${openTasks.length} откр.</span>
+          </div>
+        </button>
+        <button type="button" class="kpi-tile" id="kpi-gpa-btn">
+          ${renderRingSVG({ pct: Math.round((gpa.gpa / 4) * 100), size: 46, stroke: 4.5, color: gpa.scholarshipSafe ? 'var(--green)' : 'var(--amber)', label: gpa.gpa.toFixed(2) })}
+          <div class="kpi-txt">
+            <strong>${esc(t('kpi.gpa'))}</strong>
+            <span class="xs muted">${gpa.scholarshipSafe ? '≥70% ✓' : '<70%'}</span>
+          </div>
+        </button>
+        <a class="kpi-tile" href="#learn">
+          ${renderRingSVG({ pct: courses.length ? 100 : 0, size: 46, stroke: 4.5, color: 'var(--blue)', label: String(courses.length) })}
+          <div class="kpi-txt">
+            <strong>${esc(t('kpi.courses'))}</strong>
+            <span class="xs muted">${isCanvasConnected() ? formatRelativeSync(syncMeta.canvasLastSync) : 'Синк'}</span>
+          </div>
+        </a>
+      </div>
 
       <div class="bento-grid">
-        <!-- Левая колонка: Live Activity + Расписание (Пары / Экзамены) -->
-        <div class="stack">
-          <div id="live-card-slot">${buildLiveCardHtml()}</div>
+        <!-- Левая колонка: Расписание пар -->
+        <section class="card stack-sm">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px">
+            <h2 class="row" style="gap:7px">${icon('calendar', 18)} ${esc(t('today.schedule'))}</h2>
+            <div class="row" style="gap:6px">
+              <button type="button" class="btn btn-xs btn-soft" id="td-add-lesson">${icon('plus', 13)} ${esc(t('today.addLesson'))}</button>
+            </div>
+          </div>
 
-          <section class="stack-sm">
-            <div class="between" style="flex-wrap:wrap">
-              <div class="row" style="gap:8px">
-                <h2>${schedMode === 'exams' ? 'Сессия и экзамены' : esc(t('today.schedule'))}</h2>
-                ${isUsingCustomSchedule() && schedMode === 'classes' ? '<span class="badge badge-blue">Моё</span>' : ''}
+          <div class="day-bar">
+            ${DAYS.map((d) => `
+              <button type="button" class="day-pill${selectedDay === d.id ? ' active' : ''}" data-day="${d.id}">
+                <span>${esc(dayLabel(d))}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          ${dayLessons.length ? `
+            <div class="stack-xs">
+              ${dayLessons.map((l) => {
+                const c = getCourseById(l.subjectId);
+                return `<div class="lesson-card" data-edit-lesson="${esc(l.id)}" style="cursor:pointer">
+                  <div class="lesson-time mono">
+                    <strong>${esc(l.start)}</strong>
+                    <span class="xs muted">${esc(l.end)}</span>
+                  </div>
+                  <div style="flex:1;min-width:0">
+                    <div class="row" style="gap:6px;flex-wrap:wrap">
+                      <span class="dot" style="background:${c?.color || 'var(--crimson)'}"></span>
+                      <strong style="font-size:.94rem">${esc(c?.name || l.subjectId)}</strong>
+                    </div>
+                    <div class="xs muted" style="margin-top:3px">
+                      ${l.room ? `${icon('mapPin', 12)} ${esc(l.room)} · ` : ''}${esc(l.type || 'Пара')}
+                    </div>
+                  </div>
+                  <span class="muted">${icon('edit', 14)}</span>
+                </div>`;
+              }).join('')}
+            </div>
+          ` : `
+            <div class="empty-box">
+              <strong>${esc(t('today.noLessons'))}</strong>
+              <p class="xs muted" style="margin-top:4px">${esc(t('today.noLessonsSub'))}</p>
+              <div class="row" style="justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap">
+                <button type="button" class="btn btn-xs btn-primary" id="td-empty-du">${icon('zap', 13)} ${esc(t('today.syncSchedule'))}</button>
+                <button type="button" class="btn btn-xs btn-soft" id="td-empty-add">${icon('plus', 13)} ${esc(t('today.addLesson'))}</button>
               </div>
-              <div class="seg two" style="width:auto;min-width:196px">
-                <button type="button" class="${schedMode === 'classes' ? 'active' : ''}" data-smode="classes">Пары</button>
-                <button type="button" class="${schedMode === 'exams' ? 'active' : ''}" data-smode="exams">Экзамены</button>
+            </div>
+          `}
+        </section>
+
+        <!-- Правая колонка: Горящие ДЗ Canvas (строго по дате) + Экзамены -->
+        <div class="stack">
+          <section class="card stack-sm">
+            <div class="row-between" style="gap:8px;flex-wrap:wrap">
+              <h2 class="row" style="gap:7px">
+                <span style="color:var(--crimson)">${icon('flame', 18)}</span>
+                <span>${esc(t('today.hotHw'))}</span>
+                ${hotTasks.length ? `<span class="badge badge-crimson mono">${hotTasks.length}</span>` : ''}
+              </h2>
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn btn-xs btn-soft" id="td-sync-hw" title="${esc(t('today.refresh'))}">${icon('rotate', 13)}</button>
+                <a class="btn btn-xs btn-ghost" href="#tasks">${esc(t('today.allTasks'))}</a>
               </div>
             </div>
 
-            ${schedMode === 'classes' ? `
-              <div class="day-strip" role="tablist" aria-label="Дни недели">
-                ${DAYS.map((d) => {
-                  const cnt = schedule.filter((l) => l.day === d.id && !l.canceled).length;
-                  return `
-                    <button type="button" class="day-pill ${d.id === selectedDay ? 'active' : ''} ${d.id === realDow ? 'today' : ''}" data-day="${d.id}">
-                      <span>${esc(dayShortLabel(d))}</span>
-                      <span class="day-dots" aria-hidden="true">${'<i></i>'.repeat(Math.min(cnt, 4))}</span>
-                    </button>
-                  `;
-                }).join('')}
-              </div>
-
-              <div class="stack-sm" style="margin-top:4px">
-                ${dayLessons.length ? dayLessons.map((l) => {
-                  const sub = getSubject(l.subjectId);
-                  const teacher = getTeacherById(l.teacherId);
-                  const isNow = l.day === realDow && !l.canceled && nowMin >= toMin(l.start) && nowMin < toMin(l.end);
-                  return `
-                    <div class="lesson-card ${l.canceled ? 'canceled' : ''}" style="--sub-color:${sub.color}">
-                      <div class="lesson-time">
-                        <strong>${esc(l.start)}</strong>
-                        <span>${esc(l.end)}</span>
-                      </div>
-                      <div class="lesson-bar"></div>
-                      <div class="lesson-info">
-                        <div class="between">
-                          <a href="#learn/${sub.id}" style="font-weight:800;font-size:1rem">${esc(sub.name)}</a>
-                          ${l.canceled
-                            ? '<span class="badge badge-crimson">Отмена</span>'
-                            : isNow
-                              ? '<span class="badge badge-green">● Идёт</span>'
-                              : `<span class="badge">${esc(l.type || 'Пара')}</span>`}
-                        </div>
-                        <div class="lesson-sub">
-                          <span>${icon('mapPin', 14)} Ауд. ${esc(l.room)}</span>
-                          ${teacher ? `<a href="#teachers/${teacher.id}" style="display:inline-flex;align-items:center;gap:4px;color:var(--crimson-strong);font-weight:650">${icon('user', 14)} ${esc(teacher.name)}</a>` : ''}
-                          <span class="mono dim">${esc(sub.code)}</span>
-                        </div>
+            ${displayHot.length ? `
+              <div class="stack-xs">
+                ${displayHot.map((tk) => {
+                  const c = getCourseById(tk.subjectId);
+                  const due = formatDue(tk.due);
+                  return `<div class="task-row" style="padding:10px 11px">
+                    <button type="button" class="check-box" data-done-task="${esc(tk.id)}" aria-label="Отметить">${icon('check', 13)}</button>
+                    <div style="flex:1;min-width:0">
+                      <div style="font-weight:750;font-size:.88rem;line-height:1.3">${esc(tk.title)}</div>
+                      <div class="row" style="gap:6px;margin-top:3px;flex-wrap:wrap">
+                        <span class="xs muted">${esc(c?.short || '')}</span>
+                        <span class="badge ${due.cls || 'badge-soft'} mono">${esc(due.text)}${tk.dueTime ? ` · ${esc(tk.dueTime)}` : ''}</span>
                       </div>
                     </div>
-                  `;
-                }).join('') : `
-                  <div class="card" style="text-align:center;padding:28px">
-                    <div style="color:var(--crimson);margin-bottom:8px">${icon('sparkles', 28)}</div>
-                    <h3>${esc(t('today.noLessons'))}</h3>
-                    <p class="small muted" style="margin-top:4px">${esc(t('today.noLessonsSub'))}</p>
-                  </div>`}
+                    <button type="button" class="btn btn-xs btn-soft" data-ai-hw="${esc(tk.id)}" title="AI-разбор">${icon('sparkles', 13)}</button>
+                  </div>`;
+                }).join('')}
               </div>
             ` : `
-              <div class="stack-sm" style="margin-top:4px">
-                ${examItems.length ? examItems.map((ex) => {
-                  const sub = getSubject(ex.subjectId);
-                  const d = formatDue(ex.date);
-                  return `
-                    <a class="lesson-card" href="#learn/${sub.id}" style="--sub-color:${sub.color}">
-                      <div class="lesson-bar"></div>
-                      <div class="lesson-info">
-                        <div class="between">
-                          <strong>${esc(ex.title)}</strong>
-                          <span class="badge badge-crimson">${esc(ex.source || 'Сессия')}</span>
-                        </div>
-                        <div class="lesson-sub">
-                          <span>${esc(sub.name)}</span>
-                          ${d.text ? `<span>${icon('clock', 13)} ${esc(d.text)} ${ex.time ? esc(ex.time) : ''}</span>` : ''}
-                          ${ex.room ? `<span>${icon('mapPin', 13)} ${esc(ex.room)}</span>` : ''}
-                        </div>
-                      </div>
-                    </a>
-                  `;
-                }).join('') : `
-                  <div class="card stack-sm" style="text-align:center;padding:26px">
-                    <div style="color:var(--crimson)">${icon('grad', 28)}</div>
-                    <h3>Расписание экзаменов пока не подтянуто</h3>
-                    <p class="small muted">Подключи Canvas и DU в Профиле — все даты Final и РК появятся здесь автоматически.</p>
-                    <div><a href="#profile" class="btn btn-sm btn-soft">Настроить синхронизацию →</a></div>
-                  </div>`}
+              <div class="stack-xs">
+                <p class="sm muted">${esc(t('today.noHotHw'))}</p>
+                ${!isCanvasConnected() ? renderHintBox(t('today.noHotHwHint'), { iconName: 'info', compact: true }) : ''}
               </div>
             `}
           </section>
-        </div>
 
-        <!-- Правая колонка (Spatial Bento Side): 3 Кольца KPI + Дедлайны + Свежий фидбек -->
-        <aside class="stack">
-          <div class="kpi-grid">
-            <a class="kpi-card card-hover" href="#focus">
-              ${renderRingSVG({
-                pct: (gpaInfo.gpa / 4) * 100,
-                size: 56,
-                stroke: 5.5,
-                color: gpaInfo.scholarshipSafe ? 'var(--green)' : 'var(--amber)',
-                label: gpaInfo.gpa.toFixed(2),
-                sub: 'GPA',
-              })}
-              <span class="kpi-lbl">${gpaInfo.scholarshipSafe ? 'Стипендия ✓' : 'Ниже 70%'}</span>
-            </a>
-
-            <a class="kpi-card card-hover" href="#tasks">
-              ${renderRingSVG({
-                pct: burningTasks.length ? Math.min(100, burningTasks.length * 25) : 100,
-                size: 56,
-                stroke: 5.5,
-                color: burningTasks.length ? 'var(--crimson)' : 'var(--green)',
-                label: String(burningTasks.length),
-                sub: 'Горит',
-              })}
-              <span class="kpi-lbl">${burningTasks.length ? 'Срочные ДЗ' : 'Всё спокойно'}</span>
-            </a>
-
-            <a class="kpi-card card-hover" href="#focus">
-              ${renderRingSVG({
-                pct: Math.min(100, Math.max(12, streak * 15)),
-                size: 56,
-                stroke: 5.5,
-                color: 'var(--blue)',
-                label: `${streak}д`,
-                sub: 'Стрик',
-              })}
-              <span class="kpi-lbl">${db.personal.focusMin || 0} мин</span>
-            </a>
-          </div>
-
-          <section class="card stack-sm">
-            <div class="between">
-              <div class="row" style="gap:6px">
-                <h3>${burningTasks.length ? 'Горящие ДЗ Canvas' : esc(t('today.upcoming'))}</h3>
-                ${burningTasks.length ? `<span class="badge badge-crimson">${icon('flame', 11)} ${burningTasks.length}</span>` : ''}
-              </div>
-              <div class="row" style="gap:8px">
-                ${isCanvasConnected() ? `<button type="button" class="btn btn-icon btn-ghost" id="btn-today-cv-sync" style="width:30px;height:30px;min-width:30px;min-height:30px" title="Обновить дедлайны Canvas">${icon('rotate', 14)}</button>` : ''}
-                <a class="xs" style="color:var(--crimson-strong);font-weight:800" href="#tasks">${esc(t('today.allTasks'))} →</a>
-              </div>
-            </div>
-            ${upcomingTasks.length ? upcomingTasks.map((tk) => {
-              const sub = getSubject(tk.subjectId);
-              const d = formatDue(tk.due);
-              const burn = isBurningTask(tk);
-              return `
-                <div class="task-item ${burn ? 'burning' : ''}" style="padding:11px 12px">
-                  <input type="checkbox" data-quick-done="${tk.id}" aria-label="Отметить выполненным">
-                  <div class="task-body">
-                    <div class="task-title small">${esc(tk.title)}</div>
-                    <div class="xs muted">
-                      ${esc(sub.short)}${d.text ? ` · <span style="${d.urgent ? 'color:var(--crimson-strong);font-weight:750' : ''}">${esc(d.text)}${tk.dueTime ? ` ${tk.dueTime}` : ''}</span>` : ''}
-                    </div>
-                  </div>
-                  <div class="row" style="gap:4px;flex-wrap:nowrap">
-                    <button type="button" class="btn btn-icon btn-soft" data-quick-ai="${tk.id}" style="width:30px;height:30px;min-width:30px;min-height:30px" title="Разобрать с Gemini">${icon('sparkles', 13)}</button>
-                    ${tk.htmlUrl ? `<a href="${esc(tk.htmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-icon btn-secondary" style="width:30px;height:30px;min-width:30px;min-height:30px" title="Открыть в Canvas">${icon('externalLink', 13)}</a>` : ''}
-                  </div>
-                </div>
-              `;
-            }).join('') : `
-              <div class="card-subtle" style="text-align:center">
-                <p class="small muted">Все дедлайны закрыты — красавчик!</p>
-              </div>`}
-          </section>
-
-          ${recentFeedback.length ? `
+          ${exams.length ? `
             <section class="card stack-sm">
-              <div class="between">
-                <h3>Последние оценки Canvas</h3>
-                <span class="badge badge-green">Live</span>
-              </div>
-              ${recentFeedback.map((fb) => {
-                const sub = getSubject(fb.subjectId);
-                return `
-                  <a class="user-row card-hover" href="#learn/${sub.id}">
+              <h3 class="row" style="gap:7px">${icon('award', 16)} ${esc(t('today.exams'))}</h3>
+              <div class="stack-xs">
+                ${exams.map((ex) => {
+                  const c = getCourseById(ex.subjectId);
+                  const due = formatDue(ex.date);
+                  return `<div class="rk-mini-row">
                     <div style="min-width:0">
-                      <strong class="small">${esc(fb.title)}</strong>
-                      <div class="xs muted">${esc(sub.short)}${fb.comment ? ` · ${esc(fb.comment.slice(0, 48))}` : ''}</div>
+                      <div style="font-weight:750;font-size:.86rem">${esc(ex.title)}</div>
+                      <div class="xs muted">${esc(c?.short || '')} · ${esc(ex.date)}${ex.time ? ` ${esc(ex.time)}` : ''}</div>
                     </div>
-                    <span class="badge badge-green mono">${esc(fb.score)}/${esc(fb.maxScore || 100)}</span>
-                  </a>
-                `;
-              }).join('')}
-            </section>` : ''}
-
-          ${(db.personal.duNotifications || []).length ? `
-            <section class="card stack-sm">
-              <div class="between">
-                <h3>Уведомления DU</h3>
-                <span class="badge badge-green">Без анкет</span>
+                    <span class="badge ${due.cls || 'badge-soft'} mono">${esc(due.text)}</span>
+                  </div>`;
+                }).join('')}
               </div>
-              ${db.personal.duNotifications.slice(0, 3).map((n) => `
-                <div class="card-subtle" style="padding:10px 12px">
-                  <strong class="small">${esc(n.title)}</strong>
-                  ${n.body ? `<p class="xs muted" style="margin-top:2px">${esc(n.body.slice(0, 110))}</p>` : ''}
-                </div>
-              `).join('')}
-            </section>` : ''}
-
-          <section class="ai-banner">
-            <div style="min-width:0">
-              <div class="eyebrow" style="color:var(--violet)">${icon('sparkles', 13)} Курсы, Банк РК & AI</div>
-              <h3>Готовишься к РК или Final?</h3>
-              <p class="xs muted" style="margin-top:3px">Открой What-If оценки по каждому курсу, реальные вопросы с РК и 55 конспектов.</p>
-            </div>
-            <div class="row" style="gap:8px;width:100%">
-              <a href="#teachers/bank" class="btn btn-sm btn-secondary" style="flex:1">${icon('shield', 14)} Банк РК</a>
-              <a href="#learn" class="btn btn-sm btn-ai" style="flex:1">${icon('layers', 14)} Мои курсы</a>
-            </div>
-          </section>
-        </aside>
-      </div>
-    </div>
-  `;
-
-  container.querySelector('#btn-guest-login')?.addEventListener('click', () => {
-    haptic('light');
-    ctx.onOpenAuthGate?.();
-  });
-
-  container.querySelector('#btn-pulse-canvas')?.addEventListener('click', () => {
-    haptic('light');
-    openCanvasConnectSheet(() => renderToday(container, ctx));
-  });
-
-  container.querySelector('#btn-pulse-du')?.addEventListener('click', () => {
-    haptic('light');
-    openDuConnectSheet(() => renderToday(container, ctx));
-  });
-
-  container.querySelectorAll('[data-smode]').forEach((b) =>
-    b.addEventListener('click', () => {
-      haptic('selection');
-      schedMode = b.dataset.smode;
-      renderToday(container, ctx);
-    })
-  );
-
-  container.querySelectorAll('[data-day]').forEach((b) =>
-    b.addEventListener('click', () => {
-      haptic('selection');
-      selectedDay = Number(b.dataset.day);
-      renderToday(container, ctx);
-    })
-  );
-
-  container.querySelectorAll('[data-quick-done]').forEach((cb) =>
-    cb.addEventListener('change', () => {
-      toggleTaskDone(cb.dataset.quickDone);
-      haptic('success');
-      if (getAllTasks().every((tk) => isTaskDone(tk.id))) celebrateConfetti();
-      showToast('Задача отмечена выполненной!');
-      renderToday(container, ctx);
-    })
-  );
-
-  container.querySelectorAll('[data-quick-ai]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const found = allOpenTasks.find((tk) => tk.id === b.dataset.quickAi);
-      if (found) openHomeworkHelperSheet(found);
-    })
-  );
-
-  container.querySelector('#btn-today-cv-sync')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
-      const r = await refreshCanvasSync();
-      showToast(r.mode === 'api' ? `Canvas обновлён: ${r.tasksCount} заданий` : `Календарь обновлён (+${r.added})`, 'success');
-      renderToday(container, ctx);
-    } catch (err) {
-      btn.disabled = false;
-      showToast(err.message === 'EDGE_NOT_DEPLOYED' ? 'Подключи сервер canvas-sync' : err.message, 'error');
-    }
-  });
-
-  container.querySelector('#btn-export-ics')?.addEventListener('click', () => {
-    const ics = generateScheduleICS(getSchedule(), getSubject, getTeacherById);
-    downloadTextFile('narxoz-schedule.ics', ics);
-    showToast('Файл .ics скачан — открой его, чтобы добавить пары в Календарь!', 'success');
-  });
-
-  container.querySelector('#btn-sched-tools')?.addEventListener('click', () => {
-    openScheduleManagerSheet(() => renderToday(container, ctx));
-  });
-}
-
-function openScheduleManagerSheet(onChanged) {
-  const schedule = getSchedule();
-  openSheet('Моё расписание', `
-    <div class="stack">
-      <div class="row" style="gap:7px">
-        <button type="button" class="btn btn-sm btn-primary" id="sh-add-lesson" style="flex:1">${icon('plus', 15)} Добавить пару</button>
-        <button type="button" class="btn btn-sm btn-ai" id="sh-ai-scan" style="flex:1">${icon('camera', 15)} AI-скан скрина</button>
+            </section>
+          ` : ''}
+        </div>
       </div>
 
-      <div class="row" style="gap:7px">
-        <button type="button" class="btn btn-sm btn-secondary" id="sh-share-code" style="flex:1">${icon('share', 15)} Поделиться ссылкой</button>
-        <button type="button" class="btn btn-sm btn-secondary" id="sh-import-code" style="flex:1">${icon('upload', 15)} Вставить код</button>
-      </div>
-
-      ${isUsingCustomSchedule() ? `
-        <button type="button" class="btn btn-sm btn-ghost btn-full" id="sh-reset-sched">${icon('rotate', 14)} Вернуть базовое расписание IT-1</button>
-      ` : ''}
-
-      <div class="stack-sm" style="max-height:42dvh;overflow-y:auto">
-        ${schedule.map((l) => {
-          const sub = getSubject(l.subjectId);
-          const day = DAYS.find((d) => d.id === l.day)?.short || '';
-          return `
-            <div class="user-row">
-              <div style="min-width:0">
-                <strong>${day} ${esc(l.start)}–${esc(l.end)} · ${esc(sub.short)}</strong>
-                <div class="xs muted">Ауд. ${esc(l.room)} · ${esc(l.type || 'Пара')}</div>
-              </div>
-              <div class="row" style="gap:5px;flex-wrap:nowrap">
-                <button type="button" class="btn btn-icon btn-secondary" data-ed-pl="${l.id}" aria-label="Изменить">${icon('edit', 15)}</button>
-                <button type="button" class="btn btn-icon btn-danger" data-del-pl="${l.id}" aria-label="Удалить">${icon('trash', 15)}</button>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `, (sh) => {
-    sh.querySelector('#sh-add-lesson')?.addEventListener('click', () => {
-      openLessonEditSheet(null, () => { onChanged(); openScheduleManagerSheet(onChanged); });
-    });
-
-    sh.querySelectorAll('[data-ed-pl]').forEach((b) =>
-      b.addEventListener('click', () => {
-        const found = getSchedule().find((x) => x.id === b.dataset.edPl);
-        if (found) openLessonEditSheet(found, () => { onChanged(); openScheduleManagerSheet(onChanged); });
-      })
-    );
-
-    sh.querySelectorAll('[data-del-pl]').forEach((b) =>
-      b.addEventListener('click', () => {
-        deletePersonalLesson(b.dataset.delPl);
-        showToast('Пара удалена из твоего расписания');
-        onChanged();
-        openScheduleManagerSheet(onChanged);
-      })
-    );
-
-    sh.querySelector('#sh-reset-sched')?.addEventListener('click', () => {
-      resetPersonalSchedule();
-      showToast('Возвращено общее расписание группы');
-      closeSheet();
-      onChanged();
-    });
-
-    sh.querySelector('#sh-share-code')?.addEventListener('click', async () => {
-      const code = encodeScheduleShare();
-      const link = `${window.location.origin}${window.location.pathname}#import=${code}`;
-      try {
-        await navigator.clipboard.writeText(link);
-        showToast('Ссылка на расписание скопирована — кидай одногруппникам!', 'success');
-      } catch {
-        prompt('Скопируй ссылку для одногруппников:', link);
-      }
-    });
-
-    sh.querySelector('#sh-import-code')?.addEventListener('click', () => {
-      openSheet('Импорт расписания друга', `
-        <form id="imp-code-form" class="stack">
-          <p class="small muted">Вставь ссылку или код, которым поделился одногруппник:</p>
-          <textarea class="textarea mono small" id="imp-code-in" placeholder="https://...#import=..." required></textarea>
-          <button type="submit" class="btn btn-primary btn-full">Применить расписание</button>
-        </form>
-      `, (sh2) => {
-        sh2.querySelector('#imp-code-form')?.addEventListener('submit', (e) => {
-          e.preventDefault();
-          try {
-            const raw = sh2.querySelector('#imp-code-in').value.trim();
-            const code = raw.includes('#import=') ? raw.split('#import=')[1] : raw;
-            const lessons = decodeScheduleShare(code);
-            replacePersonalSchedule(lessons);
-            closeSheet();
-            showToast(`Импортировано ${lessons.length} пар!`, 'success');
-            onChanged();
-          } catch {
-            showToast('Не удалось прочитать код расписания', 'error');
-          }
-        });
-      });
-    });
-
-    sh.querySelector('#sh-ai-scan')?.addEventListener('click', () => {
-      openSheet('AI-сканер скриншота du.narxoz.kz', `
-        <form id="ai-sched-form" class="stack">
-          <p class="small muted">Загрузи скриншот своего расписания из портала <strong>du.narxoz.kz</strong> — Gemini Vision сам распознает дни, время, аудитории и предметы.</p>
-          <div class="field">
-            <label for="ai-sched-file">Скриншот расписания (PNG / JPG)</label>
-            <input class="input" type="file" id="ai-sched-file" accept="image/*" required>
+      <!-- Компактный двойной блок: Последние оценки Canvas + Оценки рубежек (ВСК1 / ВСК2 / Final) -->
+      <div class="today-grades-duo">
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h3 class="row" style="gap:6px">${icon('checkSquare', 16)} ${esc(t('today.recentGrades'))}</h3>
+            <button type="button" class="btn btn-xs btn-soft" id="td-sync-grades" title="${esc(t('today.refresh'))}">${icon('rotate', 13)}</button>
           </div>
-          <p id="ai-sched-status" class="small muted" hidden></p>
-          <button type="submit" class="btn btn-ai btn-full" id="ai-sched-go">${icon('sparkles', 16)} Распознать пары</button>
-        </form>
-      `, (sh2) => {
-        sh2.querySelector('#ai-sched-form')?.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const file = sh2.querySelector('#ai-sched-file').files?.[0];
-          const st = sh2.querySelector('#ai-sched-status');
-          const btn = sh2.querySelector('#ai-sched-go');
-          if (!file) return;
-          btn.disabled = true;
-          st.hidden = false;
-          st.textContent = 'Gemini анализирует скриншот…';
-          try {
-            const lessons = await parseScheduleScreenshotAI(file);
-            replacePersonalSchedule(lessons);
-            closeSheet();
-            celebrateConfetti();
-            showToast(`Готово! Распознано ${lessons.length} пар`, 'success');
-            onChanged();
-          } catch (err) {
-            btn.disabled = false;
-            st.style.color = 'var(--crimson-strong)';
-            st.textContent = err.message === 'NO_AI_KEY'
-              ? 'Добавь ключ Google AI Studio в Профиль → AI-настройки (или задеплой Edge Function).'
-              : err.message;
-          }
-        });
-      });
-    });
-  });
-}
+          ${recentFb.length ? `
+            <div class="stack-xs">
+              ${recentFb.map((fb) => {
+                const c = getCourseById(fb.subjectId);
+                const pct = fb.maxScore > 0 ? Math.round((fb.score / fb.maxScore) * 100) : fb.score;
+                const cls = pct >= 70 ? 'ok' : pct >= 50 ? 'warn' : 'bad';
+                return `<div class="rk-mini-row">
+                  <div style="min-width:0;flex:1">
+                    <div style="font-weight:700;font-size:.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(fb.title)}</div>
+                    <div class="xs muted">${esc(c?.short || fb.courseCode || '')}${fb.comment ? ` · ${esc(fb.comment.slice(0, 40))}` : ''}</div>
+                  </div>
+                  <span class="rk-pill ${cls}">${esc(fb.score)}/${esc(fb.maxScore)}</span>
+                </div>`;
+              }).join('')}
+            </div>
+          ` : `<p class="xs muted">${esc(t('today.noRecentGrades'))}</p>`}
+        </section>
 
-function openLessonEditSheet(lesson, onSaved) {
-  const isEdit = Boolean(lesson);
-  const courses = getCourses();
-  const subId = lesson?.subjectId || courses[0].id;
-  const teachers = getTeachersForSubject(subId);
-
-  openSheet(isEdit ? 'Редактировать пару' : 'Новая пара', `
-    <form id="pl-form" class="stack">
-      <div class="row">
-        <div class="field" style="flex:1">
-          <label for="pl-day">День</label>
-          <select class="select" id="pl-day">
-            ${DAYS.map((d) => `<option value="${d.id}" ${(lesson?.day || selectedDay) === d.id ? 'selected' : ''}>${d.name}</option>`).join('')}
-          </select>
-        </div>
-        <div class="field" style="flex:1">
-          <label for="pl-type">Тип</label>
-          <select class="select" id="pl-type">
-            ${['Лекция', 'Практика', 'Лабораторная', 'Семинар'].map((tp) => `<option value="${tp}" ${lesson?.type === tp ? 'selected' : ''}>${tp}</option>`).join('')}
-          </select>
-        </div>
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h3 class="row" style="gap:6px">${icon('award', 16)} ${esc(t('today.rkGrades'))}</h3>
+            <button type="button" class="btn btn-xs btn-ghost" id="td-open-grades-drawer">${esc(t('top.grades'))} →</button>
+          </div>
+          ${metrics.length ? `
+            <div class="stack-xs">
+              ${metrics.map(({ course, score }) => {
+                const pillCls = (v) => (v >= 70 ? 'ok' : v >= 50 ? 'warn' : 'bad');
+                return `<a class="rk-mini-row" href="#learn/${encodeURIComponent(course.id)}/grades">
+                  <div style="min-width:0;flex:1">
+                    <div style="font-weight:700;font-size:.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(course.short || course.name)}</div>
+                  </div>
+                  <div class="rk-mini-pills">
+                    ${score.scheme === 'summative'
+                      ? `<span class="rk-pill ${pillCls(score.total)}">${Math.round(score.total)}%</span>`
+                      : score.scheme === '1rk'
+                        ? `<span class="rk-pill ${pillCls(score.rk1)}">РК ${Math.round(score.rk1)}</span><span class="rk-pill">Ex ${Math.round(score.exam)}</span>`
+                        : `<span class="rk-pill ${pillCls(score.rk1)}">1: ${Math.round(score.rk1)}</span><span class="rk-pill ${pillCls(score.rk2)}">2: ${Math.round(score.rk2)}</span>`
+                    }
+                  </div>
+                </a>`;
+              }).join('')}
+            </div>
+          ` : `<p class="xs muted">${esc(t('today.noRkGrades'))}</p>`}
+        </section>
       </div>
+    </div>`;
 
-      <div class="field">
-        <label for="pl-sub">Курс</label>
-        <select class="select" id="pl-sub">
-          ${courses.map((s) => `<option value="${s.id}" ${s.id === subId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-        </select>
-      </div>
-
-      <div class="row">
-        <div class="field" style="flex:1"><label for="pl-start">Начало</label><input class="input" type="time" id="pl-start" value="${esc(lesson?.start || '08:00')}" required></div>
-        <div class="field" style="flex:1"><label for="pl-end">Конец</label><input class="input" type="time" id="pl-end" value="${esc(lesson?.end || '09:15')}" required></div>
-      </div>
-
-      <div class="row">
-        <div class="field" style="flex:1"><label for="pl-room">Аудитория</label><input class="input" id="pl-room" value="${esc(lesson?.room || '')}" placeholder="Например: 511" required></div>
-        <div class="field" style="flex:1">
-          <label for="pl-teacher">Преподаватель</label>
-          <select class="select" id="pl-teacher">
-            <option value="">Не выбран</option>
-            ${teachers.map((tc) => `<option value="${tc.id}" ${tc.id === lesson?.teacherId ? 'selected' : ''}>${esc(tc.name)}</option>`).join('')}
-          </select>
-        </div>
-      </div>
-
-      <button type="submit" class="btn btn-primary btn-full">Сохранить пару</button>
-    </form>
-  `, (sh) => {
-    sh.querySelector('#pl-sub')?.addEventListener('change', (e) => {
-      const list = getTeachersForSubject(e.target.value);
-      const sel = sh.querySelector('#pl-teacher');
-      if (sel) {
-        sel.innerHTML = `<option value="">Не выбран</option>${list.map((tc) => `<option value="${tc.id}">${esc(tc.name)}</option>`).join('')}`;
+    // Принудительное обновление Canvas с любой кнопки 🔄
+    const doForceCanvas = async (btn) => {
+      haptic('light');
+      if (!isCanvasConnected()) {
+        openCanvasConnectSheet(() => { updateTopGradesBadge(); renderToday(root); });
+        return;
       }
+      if (btn) btn.disabled = true;
+      showToast(t('today.refreshing'));
+      try {
+        await refreshCanvasSync();
+        updateTopGradesBadge();
+        showToast('Canvas обновлён!', 'success');
+        renderToday(root);
+      } catch (err) {
+        showToast(`Ошибка Canvas: ${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    };
+
+    root.querySelector('#td-force-canvas')?.addEventListener('click', (e) => doForceCanvas(e.currentTarget));
+    root.querySelector('#td-sync-hw')?.addEventListener('click', (e) => doForceCanvas(e.currentTarget));
+    root.querySelector('#td-sync-grades')?.addEventListener('click', (e) => doForceCanvas(e.currentTarget));
+    root.querySelector('#td-open-du')?.addEventListener('click', () => openDuConnectSheet(() => { updateTopGradesBadge(); renderToday(root); }));
+    root.querySelector('#td-empty-du')?.addEventListener('click', () => openDuConnectSheet(() => { updateTopGradesBadge(); renderToday(root); }));
+    root.querySelector('#td-add-lesson')?.addEventListener('click', () => openLessonEditor(null, () => renderToday(root)));
+    root.querySelector('#td-empty-add')?.addEventListener('click', () => openLessonEditor(null, () => renderToday(root)));
+    root.querySelector('#kpi-hot-btn')?.addEventListener('click', () => { location.hash = '#tasks'; });
+    root.querySelector('#kpi-gpa-btn')?.addEventListener('click', () => openGradesDrawer());
+    root.querySelector('#td-open-grades-drawer')?.addEventListener('click', () => openGradesDrawer());
+
+    root.querySelectorAll('[data-day]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedDay = Number(btn.dataset.day) || 1;
+        renderToday(root);
+      });
     });
 
-    sh.querySelector('#pl-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      upsertPersonalLesson({
-        id: lesson?.id,
-        day: Number(sh.querySelector('#pl-day').value),
-        start: sh.querySelector('#pl-start').value,
-        end: sh.querySelector('#pl-end').value,
-        subjectId: sh.querySelector('#pl-sub').value,
-        room: sh.querySelector('#pl-room').value.trim(),
-        type: sh.querySelector('#pl-type').value,
-        teacherId: sh.querySelector('#pl-teacher').value,
+    root.querySelectorAll('[data-edit-lesson]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const l = getSchedule().find((x) => x.id === card.dataset.editLesson);
+        if (l) openLessonEditor(l, () => renderToday(root));
       });
-      showToast('Расписание сохранено');
-      onSaved();
     });
-  });
+
+    root.querySelectorAll('[data-done-task]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        haptic('light');
+        toggleTaskDone(btn.dataset.doneTask);
+        renderToday(root);
+      });
+    });
+
+    root.querySelectorAll('[data-ai-hw]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tk = openTasks.find((x) => x.id === btn.dataset.aiHw);
+        if (tk) openHomeworkAiSheet(tk);
+      });
+    });
+  };
+
+  renderPage();
 }

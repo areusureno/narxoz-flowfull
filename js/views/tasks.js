@@ -1,353 +1,226 @@
-// Экран 4: «ДЗ и Canvas 3.0» — Живой синк Canvas API / .ics, статусы сдачи, баллы и ручной импорт
+// Вкладка «ДЗ» (Narxoz Flow 4.0):
+// - Сортировка строго по срочности сдачи (Просрочено -> Горит <=3д -> Открытые -> Сдано)
+// - Принудительная кнопка 🔄 обновить из Canvas на синхронизированных заданиях
+// - 1-клик AI-разбор любого задания + добавление личных задач
 import {
-  db, getAllTasks, addTask, importManyTasks, deleteTask, toggleTaskDone, isTaskDone,
-  getSubject, isAdmin,
+  getAllTasks, isTaskDone, toggleTaskDone, addTask, deleteTask, db,
 } from '../db.js';
-import { getCourses } from '../courses.js';
-import {
-  isCanvasConnected, formatRelativeSync, openCanvasConnectSheet, refreshCanvasSync,
-} from '../connectors/canvas.js';
+import { getCourses, getCourseById } from '../courses.js';
+import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet, formatRelativeSync } from '../connectors/canvas.js';
+import { explainHomeworkAI } from '../ai.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
-import { esc, showToast, openSheet, closeSheet, formatDue, isBurningTask, celebrateConfetti } from '../ui.js';
-import { parseCanvasICS, parseCanvasTextPaste } from '../ics.js';
-import { explainHomeworkAI } from '../ai.js';
+import { esc, formatDue, isBurningTask, showToast, openSheet, renderHintBox } from '../ui.js';
+import { updateTopGradesBadge } from '../widgets/grades-drawer.js';
 import { haptic } from '../telegram.js';
 
-let filterSub = ''; // '' | '__burning__' | courseId
+let filterMode = 'open'; // 'open' | 'hot' | 'all' | 'done'
+let subjectFilter = 'all';
 
-export function openHomeworkHelperSheet(tk) {
-  const sub = getSubject(tk.subjectId);
-  openSheet(`AI-разбор ДЗ · ${sub.short}`, `
-    <div id="hw-ai-body" class="stack">
-      <div class="card-subtle stack-sm">
-        <strong class="small">${esc(tk.title)}</strong>
-        ${tk.note ? `<p class="xs muted">${esc(tk.note)}</p>` : ''}
-      </div>
-      <div class="card-subtle" style="text-align:center;padding:24px">
-        <div style="color:var(--violet);margin-bottom:8px">${icon('sparkles', 26)}</div>
-        <p class="small muted">Gemini разбирает задание и составляет пошаговый план решения…</p>
-      </div>
-    </div>
-  `, async (sh) => {
-    const host = sh.querySelector('#hw-ai-body');
-    try {
-      const res = await explainHomeworkAI({
-        subjectName: sub.name,
-        title: tk.title,
-        note: tk.note || '',
-        due: tk.due ? `${tk.due}${tk.dueTime ? ` ${tk.dueTime}` : ''}` : '',
-      });
-      host.innerHTML = `
-        <div class="ai-banner">
-          <div style="min-width:0">
-            <div class="eyebrow" style="color:var(--violet)">${icon('sparkles', 13)} План · ~${esc(res.timeEstimate)}</div>
-            <h3>${esc(tk.title)}</h3>
-            <p class="small muted" style="margin-top:4px">${esc(res.summary)}</p>
-          </div>
-        </div>
-        ${res.steps.length ? `
-          <div class="card stack-sm">
-            <h3>Как выполнить по шагам</h3>
-            <ol class="example-steps" style="margin:2px 0 0">${res.steps.map((s) => `<li class="small">${esc(s)}</li>`).join('')}</ol>
-          </div>` : ''}
-        ${res.hints.length ? `
-          <div class="card stack-sm">
-            <h3>Ключевые формулы / подсказки</h3>
-            <ul class="exam-q-list">${res.hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
-          </div>` : ''}
-        ${res.pitfalls.length ? `
-          <div class="card-subtle stack-sm">
-            <h3 style="color:var(--crimson-strong)">На чём чаще всего срезают</h3>
-            <ul class="exam-q-list">${res.pitfalls.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
-          </div>` : ''}
-        ${tk.htmlUrl ? `<a href="${esc(tk.htmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-full">${icon('externalLink', 15)} Открыть задание в Canvas</a>` : ''}
-      `;
-    } catch (err) {
-      host.innerHTML = `
-        <div class="card-subtle stack-sm">
-          <p class="small" style="color:var(--crimson-strong);font-weight:750">
-            ${esc(err.message === 'NO_AI_KEY' ? 'Укажи ключ Google AI Studio в Профиле → Gemini AI (или обнови функцию ai-study в Supabase).' : err.message)}
-          </p>
-          <a href="#profile" class="btn btn-sm btn-secondary" style="width:fit-content" id="hw-ai-go-prof">Открыть Профиль →</a>
-        </div>
-      `;
-      host.querySelector('#hw-ai-go-prof')?.addEventListener('click', () => closeSheet());
-    }
-  });
-}
-
-export function renderTasks(container) {
-  const allRaw = getAllTasks();
-  const openAll = allRaw.filter((tk) => !isTaskDone(tk.id));
-  const burningCount = openAll.filter(isBurningTask).length;
+function openAddTaskSheet(onDone) {
   const courses = getCourses();
-
-  const sortTasks = (list) => [...list].sort((a, b) => {
-    const ba = isBurningTask(a) ? 0 : 1;
-    const bb = isBurningTask(b) ? 0 : 1;
-    if (ba !== bb) return ba - bb;
-    return (a.due || '9999').localeCompare(b.due || '9999');
-  });
-
-  const filtered = allRaw.filter((tk) => {
-    if (filterSub === '__burning__') return !isTaskDone(tk.id) && isBurningTask(tk);
-    return !filterSub || tk.subjectId === filterSub;
-  });
-
-  const open = sortTasks(filtered.filter((tk) => !isTaskDone(tk.id)));
-  const done = filterSub === '__burning__'
-    ? []
-    : filtered.filter((tk) => isTaskDone(tk.id)).sort((a, b) => (b.due || '').localeCompare(a.due || ''));
-
-  const connected = isCanvasConnected();
-  const lastSync = db.personal.syncMeta?.canvasLastSync || 0;
-
-  container.innerHTML = `
-    <div class="view-in stack">
-      <div class="between" style="flex-wrap:wrap">
-        <div>
-          <p class="eyebrow">${icon('checkSquare', 13)} ${esc(t('tasks.eyebrow'))}</p>
-          <h1>${esc(t('tasks.title'))} (${open.length})</h1>
-        </div>
-        <div class="row" style="gap:7px">
-          ${connected ? `<button type="button" class="btn btn-sm btn-secondary" id="btn-canvas-refresh" title="Обновить задания из Canvas">${icon('rotate', 15)} Синк</button>` : ''}
-          <button type="button" class="btn btn-sm btn-soft" id="btn-canvas-live">${icon('link', 15)} ${connected ? 'Canvas ✓' : 'Canvas API'}</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-canvas-import" title="Ручной импорт .ics или текста">${icon('upload', 15)}</button>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-add-task">${icon('plus', 15)} Задача</button>
-        </div>
+  openSheet(t('tasks.add'), `
+    <form class="stack" id="add-tk-form">
+      <div class="field">
+        <label>Название задания</label>
+        <input class="input" name="title" required placeholder="Напр. Сдать лабу №4">
       </div>
-
-      ${connected ? `
-        <div class="pulse-bar">
-          <div class="row" style="gap:7px">
-            <span class="sync-dot on"></span>
-            <span class="xs muted"><strong>canvas.narxoz.kz</strong> · обновлено: ${esc(formatRelativeSync(lastSync))}</span>
-          </div>
-          <span class="xs dim">Сданные задания закрываются сами</span>
-        </div>` : ''}
-
-      <div class="chips-scroll">
-        <button type="button" class="chip ${!filterSub ? 'active' : ''}" data-tf="">Все (${openAll.length})</button>
-        <button type="button" class="chip chip-tag ${filterSub === '__burning__' ? 'active' : ''}" data-tf="__burning__">${icon('flame', 13)} Горит (${burningCount})</button>
-        ${courses.map((s) => `<button type="button" class="chip ${filterSub === s.id ? 'active' : ''}" data-tf="${s.id}">${esc(s.short)}</button>`).join('')}
-      </div>
-
-      <div class="stack-sm">
-        ${open.length ? open.map(renderTaskRow).join('') : `
-          <div class="card" style="text-align:center;padding:30px">
-            <div style="color:var(--green);margin-bottom:8px">${icon('check', 28)}</div>
-            <h3>Никаких хвостов</h3>
-            <p class="small muted" style="margin-top:4px">Добавь задачу вручную или загрузи дедлайны прямо из Canvas (.ics).</p>
-          </div>`}
-      </div>
-
-      ${done.length ? `
-        <div class="stack-sm" style="margin-top:8px">
-          <p class="xs muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.05em">Выполнено (${done.length})</p>
-          ${done.map(renderTaskRow).join('')}
-        </div>` : ''}
-    </div>
-  `;
-
-  container.querySelectorAll('[data-tf]').forEach((b) =>
-    b.addEventListener('click', () => {
-      haptic('selection');
-      filterSub = b.dataset.tf;
-      renderTasks(container);
-    })
-  );
-  container.querySelectorAll('[data-tcheck]').forEach((cb) =>
-    cb.addEventListener('change', () => {
-      const checked = toggleTaskDone(cb.dataset.tcheck);
-      haptic(checked ? 'success' : 'light');
-      if (checked && getAllTasks().every((tk) => isTaskDone(tk.id))) celebrateConfetti();
-      renderTasks(container);
-    })
-  );
-  container.querySelectorAll('[data-tdel]').forEach((b) =>
-    b.addEventListener('click', async () => {
-      await deleteTask(b.dataset.tdel, b.dataset.tshared === '1');
-      showToast('Задача удалена');
-      renderTasks(container);
-    })
-  );
-
-  container.querySelectorAll('[data-tai]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const found = allRaw.find((x) => x.id === b.dataset.tai);
-      if (found) openHomeworkHelperSheet(found);
-    })
-  );
-
-  container.querySelector('#btn-add-task')?.addEventListener('click', () => openAddTaskSheet(() => renderTasks(container)));
-  container.querySelector('#btn-canvas-import')?.addEventListener('click', () => openCanvasImportSheet(() => renderTasks(container)));
-  container.querySelector('#btn-canvas-live')?.addEventListener('click', () => openCanvasConnectSheet(() => renderTasks(container)));
-  container.querySelector('#btn-canvas-refresh')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
-      const r = await refreshCanvasSync();
-      showToast(r.mode === 'api' ? `Canvas обновлён: ${r.tasksCount} заданий!` : `Календарь обновлён (+${r.added})!`, 'success');
-      renderTasks(container);
-    } catch (err) {
-      btn.disabled = false;
-      showToast(err.message === 'EDGE_NOT_DEPLOYED' ? 'Задеплой canvas-sync в Supabase → Edge Functions' : err.message, 'error');
-    }
-  });
-}
-
-function renderTaskRow(tk) {
-  const sub = getSubject(tk.subjectId);
-  const done = isTaskDone(tk.id);
-  const canDel = !tk.shared || isAdmin();
-  const due = formatDue(tk.due);
-  const dueLabel = due.text ? `${due.text}${tk.dueTime ? ` · ${tk.dueTime}` : ''}` : '';
-
-  let statusBadge = '';
-  if (tk.submissionState === 'graded' && tk.score !== null && tk.score !== undefined) {
-    statusBadge = `<span class="badge badge-green mono">${esc(tk.score)}/${esc(tk.maxScore || 100)}</span>`;
-  } else if (tk.submissionState === 'submitted') {
-    statusBadge = '<span class="badge badge-blue">Сдано ✓</span>';
-  } else if (tk.submissionState === 'missing') {
-    statusBadge = '<span class="badge badge-crimson">Не сдано</span>';
-  }
-
-  const burning = !done && isBurningTask(tk);
-
-  return `
-    <div class="task-item ${done ? 'done' : ''} ${burning ? 'burning' : ''}">
-      <input type="checkbox" data-tcheck="${tk.id}" ${done ? 'checked' : ''} aria-label="Отметить выполненным">
-      <div class="task-body">
-        <div class="task-title">${esc(tk.title)}</div>
-        ${tk.note ? `<p class="xs muted" style="margin-bottom:6px">${esc(tk.note)}</p>` : ''}
-        ${tk.teacherComment ? `<div class="card-subtle xs" style="padding:7px 10px;margin-bottom:6px"><strong>Комментарий препода:</strong> ${esc(tk.teacherComment)}</div>` : ''}
-        <div class="row" style="gap:6px">
-          <span class="badge" style="color:${sub.color}">${esc(sub.short)}</span>
-          ${burning ? `<span class="badge badge-crimson">${icon('flame', 11)} Горит</span>` : ''}
-          ${statusBadge}
-          ${tk.groupWeight ? `<span class="badge badge-violet">${esc(tk.groupName || 'Вес')} · ${tk.groupWeight}%</span>` : ''}
-          ${tk.priority === 'high' && !statusBadge && !burning ? '<span class="badge badge-crimson">Срочно</span>' : ''}
-          ${tk.shared ? '<span class="badge badge-blue">Поток</span>' : ''}
-          ${dueLabel ? `<span class="badge ${due.overdue ? 'badge-crimson' : due.urgent ? 'badge-amber' : ''}">${icon('clock', 12)} ${esc(dueLabel)}</span>` : ''}
-        </div>
-      </div>
-      <div class="row" style="gap:4px;flex-wrap:nowrap">
-        ${!done ? `<button type="button" class="btn btn-icon btn-soft" data-tai="${tk.id}" title="Разобрать ДЗ с Gemini AI">${icon('sparkles', 15)}</button>` : ''}
-        ${tk.htmlUrl ? `<a href="${esc(tk.htmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-icon btn-secondary" title="Открыть в Canvas">${icon('externalLink', 15)}</a>` : ''}
-        ${canDel ? `<button type="button" class="btn btn-icon btn-ghost" data-tdel="${tk.id}" data-tshared="${tk.shared ? '1' : '0'}" aria-label="Удалить">${icon('trash', 15)}</button>` : ''}
-      </div>
-    </div>
-  `;
-}
-
-function openAddTaskSheet(onSaved) {
-  openSheet('Новая задача / ДЗ', `
-    <form id="task-form" class="stack">
-      <div class="row">
-        <div class="field" style="flex:1.4">
-          <label for="t-sub">Курс</label>
-          <select class="select" id="t-sub">
-            ${getCourses().map((s) => `<option value="${s.id}" ${s.id === filterSub ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+      <div class="row" style="gap:10px">
+        <div class="field" style="flex:1">
+          <label>Курс</label>
+          <select class="input" name="subjectId">
+            ${courses.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}
           </select>
         </div>
         <div class="field" style="flex:1">
-          <label for="t-prio">Приоритет</label>
-          <select class="select" id="t-prio">
-            <option value="med">Обычный</option>
-            <option value="high">Срочно / РК</option>
-          </select>
+          <label>Дедлайн</label>
+          <input class="input" type="date" name="due">
         </div>
       </div>
-      <div class="field"><label for="t-title">Что нужно сделать?</label><input class="input" id="t-title" placeholder="Например: Сдать Kuis 12 или лабу по Java" required></div>
-      <div class="field"><label for="t-note">Подробности (необязательно)</label><textarea class="textarea" id="t-note" placeholder="Ссылки, страницы методички, требования…"></textarea></div>
-      <div class="field"><label for="t-due">Дедлайн</label><input class="input" id="t-due" type="date"></div>
-      ${isAdmin() ? `
-        <label class="row" style="cursor:pointer">
-          <input type="checkbox" id="t-shared" style="width:20px;height:20px;accent-color:var(--crimson)" checked>
-          <strong class="small">Опубликовать для всего потока (админ)</strong>
-        </label>` : ''}
+      <div class="field">
+        <label>Заметка (опционально)</label>
+        <textarea class="input" name="note" rows="2" placeholder="Что именно нужно сделать…"></textarea>
+      </div>
       <button type="submit" class="btn btn-primary btn-full">Сохранить задачу</button>
     </form>
-  `, (sh) => {
-    sh.querySelector('#task-form')?.addEventListener('submit', async (e) => {
+  `, (box, close) => {
+    box.querySelector('#add-tk-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const fd = new FormData(e.currentTarget);
       await addTask({
-        subjectId: sh.querySelector('#t-sub').value,
-        priority: sh.querySelector('#t-prio').value,
-        title: sh.querySelector('#t-title').value,
-        note: sh.querySelector('#t-note').value,
-        due: sh.querySelector('#t-due').value,
-        shared: sh.querySelector('#t-shared')?.checked,
+        subjectId: String(fd.get('subjectId')),
+        title: String(fd.get('title') || '').trim(),
+        due: String(fd.get('due') || ''),
+        note: String(fd.get('note') || '').trim(),
+        priority: 'med',
       });
-      closeSheet();
-      showToast('Задача добавлена!', 'success');
-      onSaved();
+      close();
+      showToast('Задача добавлена', 'success');
+      if (onDone) onDone();
     });
   });
 }
 
-function openCanvasImportSheet(onImported) {
-  let mode = 'ics';
-  const draw = () => {
-    openSheet('Импорт дедлайнов из Canvas LMS', `
-      <div class="stack">
-        <div class="seg two">
-          <button type="button" class="${mode === 'ics' ? 'active' : ''}" data-cmode="ics">Файл .ics из Canvas</button>
-          <button type="button" class="${mode === 'paste' ? 'active' : ''}" data-cmode="paste">Копипаст списка To-Do</button>
-        </div>
-
-        ${mode === 'ics' ? `
-          <div class="card-subtle stack-sm">
-            <strong class="small">Где взять файл .ics в Canvas Narxoz:</strong>
-            <p class="xs muted">1. Открой <strong>Canvas → Календарь</strong> → внизу справа нажми <strong>«Канал календаря» (Calendar Feed)</strong>.<br>2. Нажми «Скачать .ics» и выбери файл ниже — все дедлайны и квизы сами распределятся по предметам!</p>
-          </div>
-          <div class="field">
-            <label for="cv-ics-file">Файл календаря (.ics)</label>
-            <input class="input" type="file" id="cv-ics-file" accept=".ics,text/calendar">
-          </div>
-          <button type="button" class="btn btn-primary btn-full" id="cv-ics-go">${icon('upload', 15)} Импортировать из .ics</button>
-        ` : `
-          <p class="xs muted">Просто выдели и скопируй колонку <strong>To Do / Предстоящие</strong> на главной Canvas — мы сами вытащим названия, предметы и даты.</p>
-          <textarea class="textarea" id="cv-paste-in" style="min-height:130px" placeholder="Пример:\nKuis 12 MATH1001 - 05.12\nLab 5 Arrays Java - 06 Dec\nEssay Kant GED1111 - 2026-12-09"></textarea>
-          <button type="button" class="btn btn-primary btn-full" id="cv-paste-go">${icon('sparkles', 15)} Разобрать и добавить</button>
-        `}
+function openTaskAiBreakdown(tk) {
+  const course = getCourseById(tk.subjectId);
+  openSheet('✨ AI-разбор ДЗ', `
+    <div class="stack" id="tk-ai-body">
+      <div class="card card-flat" style="padding:12px;background:var(--surface-2)">
+        <div class="xs muted">${esc(course?.name || '')}</div>
+        <strong>${esc(tk.title)}</strong>
       </div>
-    `, (sh) => {
-      sh.querySelectorAll('[data-cmode]').forEach((b) =>
-        b.addEventListener('click', () => { mode = b.dataset.cmode; draw(); })
-      );
-
-      sh.querySelector('#cv-ics-go')?.addEventListener('click', async () => {
-        const file = sh.querySelector('#cv-ics-file').files?.[0];
-        if (!file) { showToast('Выбери .ics файл из Canvas', 'warning'); return; }
-        const txt = await file.text();
-        const parsed = parseCanvasICS(txt);
-        const added = importManyTasks(parsed);
-        closeSheet();
-        if (added) {
-          celebrateConfetti();
-          showToast(`Импортировано ${added} дедлайнов из Canvas!`, 'success');
-        } else {
-          showToast('Новых актуальных дедлайнов в файле не найдено');
-        }
-        onImported();
+      <div class="center muted sm" style="padding:18px 0">✨ Gemini составляет пошаговый план…</div>
+    </div>
+  `, async (box) => {
+    const out = box.querySelector('#tk-ai-body');
+    try {
+      const res = await explainHomeworkAI({
+        subjectName: course?.name || '',
+        title: tk.title,
+        note: tk.note || '',
+        due: tk.due || '',
       });
+      out.innerHTML = `
+        <div class="card card-flat" style="padding:12px;background:var(--surface-2)">
+          <div class="row-between"><strong>${esc(tk.title)}</strong><span class="badge badge-soft mono">${esc(res.timeEstimate)}</span></div>
+          <p class="sm" style="margin-top:6px">${esc(res.summary)}</p>
+        </div>
+        ${res.steps.length ? `<div class="stack-xs"><strong class="sm">Шаги:</strong><ol class="exam-q-list">${res.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></div>` : ''}
+        ${res.hints.length ? `<div class="stack-xs"><strong class="sm">Подсказки и формулы:</strong><ul class="exam-q-list">${res.hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
+        ${res.pitfalls.length ? `<div class="stack-xs"><strong class="sm">Ловушки:</strong><ul class="exam-q-list">${res.pitfalls.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
+      `;
+    } catch (err) {
+      out.innerHTML = `<div class="nf-hint">⚠️ ${esc(err.message)}</div>`;
+    }
+  });
+}
 
-      sh.querySelector('#cv-paste-go')?.addEventListener('click', () => {
-        const raw = sh.querySelector('#cv-paste-in').value.trim();
-        if (!raw) return;
-        const parsed = parseCanvasTextPaste(raw);
-        const added = importManyTasks(parsed);
-        closeSheet();
-        if (added) {
-          showToast(`Добавлено ${added} задач из текста Canvas!`, 'success');
-        } else {
-          showToast('Не удалось распознать новые задачи');
-        }
-        onImported();
-      });
-    });
+export function renderTasks(root) {
+  const courses = getCourses();
+  const all = getAllTasks().sort((a, b) => {
+    const aDone = isTaskDone(a.id) ? 1 : 0;
+    const bDone = isTaskDone(b.id) ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    return `${a.due || '9999-99-99'} ${a.dueTime || '23:59'}`.localeCompare(`${b.due || '9999-99-99'} ${b.dueTime || '23:59'}`);
+  });
+
+  const hotCount = all.filter((tk) => !isTaskDone(tk.id) && isBurningTask(tk)).length;
+  const openCount = all.filter((tk) => !isTaskDone(tk.id)).length;
+  const doneCount = all.filter((tk) => isTaskDone(tk.id)).length;
+
+  const list = all.filter((tk) => {
+    if (subjectFilter !== 'all' && tk.subjectId !== subjectFilter) return false;
+    const done = isTaskDone(tk.id);
+    if (filterMode === 'open') return !done;
+    if (filterMode === 'hot') return !done && isBurningTask(tk);
+    if (filterMode === 'done') return done;
+    return true;
+  });
+
+  root.innerHTML = `<div class="view-in stack">
+    <div class="row-between" style="flex-wrap:wrap;gap:10px">
+      <div>
+        <div class="eyebrow">${esc(t('tasks.eyebrow'))}</div>
+        <h1>${esc(t('tasks.title'))}</h1>
+        <p class="sm muted" style="margin-top:4px">${esc(t('tasks.sub'))}</p>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm btn-soft" id="tk-force-sync">
+          ${icon('rotate', 14)} <span>${esc(t('tasks.syncNow'))}</span>
+        </button>
+        <button type="button" class="btn btn-sm btn-primary" id="tk-add">
+          ${icon('plus', 15)} <span>${esc(t('tasks.add'))}</span>
+        </button>
+      </div>
+    </div>
+
+    ${isCanvasConnected() ? `
+      <div class="xs muted">Последний синк Canvas: <strong>${esc(formatRelativeSync(db.personal.syncMeta?.canvasLastSync))}</strong> · Нажми 🔄 на любой задаче Canvas для принудительного обновления.</div>
+    ` : renderHintBox('Подключи Canvas LMS в Профиле — все дедлайны, баллы и статусы сдачи будут обновляться автоматически.', { iconName: 'info', compact: true })}
+
+    <!-- Фильтры срочности -->
+    <div class="chips">
+      <button type="button" class="chip${filterMode === 'hot' ? ' active' : ''}" data-tk-f="hot">🔥 ${esc(t('tasks.filterHot'))} (${hotCount})</button>
+      <button type="button" class="chip${filterMode === 'open' ? ' active' : ''}" data-tk-f="open">${esc(t('tasks.filterOpen'))} (${openCount})</button>
+      <button type="button" class="chip${filterMode === 'all' ? ' active' : ''}" data-tk-f="all">${esc(t('tasks.filterAll'))} (${all.length})</button>
+      <button type="button" class="chip${filterMode === 'done' ? ' active' : ''}" data-tk-f="done">${esc(t('tasks.filterDone'))} (${doneCount})</button>
+    </div>
+
+    <!-- Фильтр по курсу -->
+    <div class="chips">
+      <button type="button" class="chip${subjectFilter === 'all' ? ' active' : ''}" data-tk-s="all">Все курсы</button>
+      ${courses.map((c) => `<button type="button" class="chip${subjectFilter === c.id ? ' active' : ''}" data-tk-s="${esc(c.id)}">${esc(c.short || c.name)}</button>`).join('')}
+    </div>
+
+    ${list.length ? `
+      <div class="stack-xs">
+        ${list.map((tk) => {
+          const done = isTaskDone(tk.id);
+          const c = getCourseById(tk.subjectId);
+          const due = formatDue(tk.due);
+          const isCanvas = tk.source === 'canvas' || String(tk.id || '').startsWith('cv-');
+          return `<div class="task-row${done ? ' done' : ''}">
+            <button type="button" class="check-box${done ? ' on' : ''}" data-tk-toggle="${esc(tk.id)}" aria-label="Выполнено">
+              ${done ? icon('check', 13) : ''}
+            </button>
+            <div style="flex:1;min-width:0">
+              <div class="row" style="gap:6px;flex-wrap:wrap">
+                <strong style="font-size:.93rem">${esc(tk.title)}</strong>
+                ${isCanvas ? `<span class="badge badge-soft">Canvas</span>` : ''}
+                ${typeof tk.score === 'number' ? `<span class="badge badge-green mono">${tk.score}/${tk.maxScore || 100}</span>` : ''}
+              </div>
+              <div class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">
+                <span class="xs muted">${esc(c?.short || '')}</span>
+                <span class="badge ${due.cls || 'badge-soft'} mono">${esc(due.text)}${tk.dueTime ? ` · ${esc(tk.dueTime)}` : ''}</span>
+              </div>
+              ${tk.note ? `<p class="xs muted" style="margin-top:4px">${esc(tk.note)}</p>` : ''}
+            </div>
+            <div class="row" style="gap:4px;flex:none">
+              ${isCanvas ? `<button type="button" class="btn btn-xs btn-ghost" data-tk-resync title="Принудительно обновить из Canvas">${icon('rotate', 13)}</button>` : ''}
+              <button type="button" class="btn btn-xs btn-soft" data-tk-ai="${esc(tk.id)}" title="AI-разбор">${icon('sparkles', 13)}</button>
+              ${tk.htmlUrl ? `<a class="btn btn-xs btn-ghost" href="${esc(tk.htmlUrl)}" target="_blank" rel="noopener" title="Открыть в Canvas">${icon('externalLink', 13)}</a>` : ''}
+              ${!isCanvas ? `<button type="button" class="btn btn-xs btn-ghost" data-tk-del="${esc(tk.id)}" title="Удалить">${icon('trash', 13)}</button>` : ''}
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    ` : `<div class="card empty-box"><p class="sm muted">${esc(t('tasks.empty'))}</p></div>`}
+  </div>`;
+
+  const runSync = async (btn) => {
+    haptic('light');
+    if (!isCanvasConnected()) {
+      openCanvasConnectSheet(() => { updateTopGradesBadge(); renderTasks(root); });
+      return;
+    }
+    if (btn) btn.disabled = true;
+    showToast(t('today.refreshing'));
+    try {
+      await refreshCanvasSync();
+      updateTopGradesBadge();
+      showToast('Задания Canvas синхронизированы!', 'success');
+      renderTasks(root);
+    } catch (err) {
+      showToast(`Ошибка Canvas: ${err.message}`, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   };
-  draw();
+
+  root.querySelector('#tk-force-sync')?.addEventListener('click', (e) => runSync(e.currentTarget));
+  root.querySelectorAll('[data-tk-resync]').forEach((b) => b.addEventListener('click', (e) => runSync(e.currentTarget)));
+  root.querySelector('#tk-add')?.addEventListener('click', () => openAddTaskSheet(() => renderTasks(root)));
+
+  root.querySelectorAll('[data-tk-f]').forEach((b) => b.addEventListener('click', () => { filterMode = b.dataset.tkF; renderTasks(root); }));
+  root.querySelectorAll('[data-tk-s]').forEach((b) => b.addEventListener('click', () => { subjectFilter = b.dataset.tkS; renderTasks(root); }));
+  root.querySelectorAll('[data-tk-toggle]').forEach((b) => b.addEventListener('click', () => { haptic('light'); toggleTaskDone(b.dataset.tkToggle); renderTasks(root); }));
+  root.querySelectorAll('[data-tk-ai]').forEach((b) => b.addEventListener('click', () => {
+    const tk = all.find((x) => x.id === b.dataset.tkAi);
+    if (tk) openTaskAiBreakdown(tk);
+  }));
+  root.querySelectorAll('[data-tk-del]').forEach((b) => b.addEventListener('click', async () => {
+    await deleteTask(b.dataset.tkDel, false);
+    showToast('Задача удалена');
+    renderTasks(root);
+  }));
 }

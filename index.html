@@ -4,27 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#020203" id="meta-theme-color">
-  <meta name="description" content="Narxoz Flow 3.0 — единый Student OS для Narxoz: курсы, оценки DU + Canvas, расписание, 55 конспектов, Банк РК, Retake Alert и GPA.">
+  <meta name="description" content="Narxoz Flow 4.0 — единая студенческая система Narxoz University: живые оценки Canvas + DU, расписание, конструктор регистрации, чаты потоков, Банк РК и AI-агент.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Narxoz Flow">
-  <title>Narxoz Flow 3.0 — Student OS</title>
+  <title>Narxoz Flow 4.0 — Student OS</title>
 
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
 
-  <!-- Типографика с поддержкой кириллицы и казахского (Onest + JetBrains Mono) -->
+  <!-- Типографика (display=swap, не блокирует первый рендер) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 
-  <!-- KaTeX для математических формул (с безопасным фоллбэком офлайн) -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+  <!-- KaTeX (асинхронная загрузка, не тормозит старт) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'" crossorigin="anonymous">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
 
-  <!-- Telegram Mini App SDK (безопасный no-op в обычном браузере / PWA) -->
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Telegram Mini App SDK (defer, чтобы не тормозил обычный браузер) -->
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 
   <script>
     (function () {
@@ -52,7 +52,7 @@
         <span class="brand-logo" aria-hidden="true">NF</span>
         <span class="brand-text">
           <span class="brand-title">Narxoz Flow</span>
-          <span class="brand-sub" id="brand-group-sub">Кибербезопасность · IT-1</span>
+          <span class="brand-sub" id="brand-group-sub">Narxoz University</span>
         </span>
         <span class="brand-tag" id="role-badge" hidden>Admin</span>
       </a>
@@ -60,15 +60,22 @@
       <nav class="topnav" aria-label="Навигация" id="topnav">
         <a href="#today" data-nav="today" data-i18n="nav.today">Сегодня</a>
         <a href="#learn" data-nav="learn" data-i18n="nav.learn">Курсы</a>
-        <a href="#teachers" data-nav="teachers" data-i18n="nav.teachers">Банк РК</a>
+        <a href="#reg" data-nav="reg" data-i18n="nav.reg">Регистрация</a>
         <a href="#tasks" data-nav="tasks" data-i18n="nav.tasks">ДЗ</a>
-        <a href="#focus" data-nav="focus" data-i18n="nav.focus">GPA и Фокус</a>
+        <a href="#teachers" data-nav="teachers" data-i18n="nav.teachers">Банк РК</a>
       </nav>
 
       <div class="topbar-actions">
-        <button type="button" class="pill-btn pill-btn-crimson" id="login-pill-btn" hidden>Войти</button>
+        <!-- Независимая кнопка «Мои оценки» справа сверху (как на Canvas) -->
+        <button type="button" class="top-grades-btn" id="top-grades-btn" aria-label="Мои оценки">
+          <span class="top-grades-ic" id="top-grades-ic"></span>
+          <span class="top-grades-label" data-i18n="top.grades">Оценки</span>
+          <span class="top-grades-badge" id="top-grades-badge">—</span>
+        </button>
+
+        <button type="button" class="pill-btn pill-btn-crimson" id="login-pill-btn" data-i18n="top.login" hidden>Войти</button>
         <button type="button" class="pill-btn mono" id="lang-btn" aria-label="Язык">RU</button>
-        <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="Сменить стиль Spatial / Obsidian"></button>
+        <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="Тема"></button>
         <a href="#profile" class="avatar-btn" id="profile-btn" data-nav="profile" aria-label="Профиль">
           <span id="profile-avatar-initials">NF</span>
           <span class="avatar-dot" id="sync-dot" title="Локальный режим"></span>
@@ -88,19 +95,26 @@
       <span class="tab-ic" data-ic="layers"></span>
       <span data-i18n="nav.learn">Курсы</span>
     </a>
-    <a href="#teachers" data-nav="teachers">
-      <span class="tab-ic" data-ic="shield"></span>
-      <span data-i18n="nav.teachers">Банк РК</span>
+    <a href="#reg" data-nav="reg">
+      <span class="tab-ic" data-ic="compass"></span>
+      <span data-i18n="nav.regShort">Рег.</span>
     </a>
     <a href="#tasks" data-nav="tasks">
       <span class="tab-ic" data-ic="checkSquare"></span>
       <span data-i18n="nav.tasks">ДЗ</span>
     </a>
-    <a href="#focus" data-nav="focus">
-      <span class="tab-ic" data-ic="grad"></span>
-      <span data-i18n="nav.focusShort">GPA</span>
+    <a href="#teachers" data-nav="teachers">
+      <span class="tab-ic" data-ic="shield"></span>
+      <span data-i18n="nav.teachers">Банк РК</span>
     </a>
   </nav>
+
+  <!-- Правый нижний плавающий док: Мини-Фокус + Универсальный AI-Агент -->
+  <div id="fab-dock" class="fab-dock" aria-label="Быстрые инструменты"></div>
+  <!-- Шторка «Мои оценки» (справа) -->
+  <div id="grades-drawer-bg" class="drawer-bg" hidden>
+    <aside id="grades-drawer" class="drawer" role="dialog" aria-modal="true" tabindex="-1"></aside>
+  </div>
 
   <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

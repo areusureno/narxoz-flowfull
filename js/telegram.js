@@ -44,8 +44,8 @@ export function syncTelegramTheme(theme) {
   const w = tg();
   if (!w) return;
   try {
-    const bg = theme === 'dark' ? '#090A0D' : '#F6F7F9';
-    const header = theme === 'dark' ? '#0E1015' : '#FFFFFF';
+    const bg = theme === 'dark' ? '#020203' : '#E2DFD7';
+    const header = theme === 'dark' ? '#040406' : '#EFECE5';
     w.setHeaderColor?.(header);
     w.setBackgroundColor?.(bg);
   } catch {}
