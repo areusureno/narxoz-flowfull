@@ -66,15 +66,20 @@ async function sbPollRest(path, { method = 'GET', body, prefer } = {}) {
   return res.json().catch(() => null);
 }
 
+let todayRenderSeq = 0;
+
 function readCachedPoll() {
   try {
     const raw = localStorage.getItem(LS_POLL_CACHE);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.id && parsed.id !== 'poll-default-1') return parsed;
+    }
   } catch {}
   return {
     id: 'poll-default-1',
-    question: 'Что больше всего напрягает в этом семестре в Нархозе?',
-    options: ['DU виснет на регистрации 😅', 'Дедлайны Canvas в 23:59 🔥', 'Пары в 08:00 утра 😴', 'Всё под контролем 💪'],
+    question: t('poll.defaultQ'),
+    options: [t('poll.opt1'), t('poll.opt2'), t('poll.opt3'), t('poll.opt4')],
     counts: [0, 0, 0, 0],
     myVote: -1,
   };
@@ -335,7 +340,7 @@ function buildLiveCardHtml(st) {
         ${st.kind === 'live' ? '<i class="live-dot"></i>' : icon('check', 13)}
         <span>${esc(st.pill)}</span>
       </span>
-      <span class="mono xs" style="opacity:.82">Narxoz 4.5</span>
+      <span class="mono xs" style="opacity:.82">Narxoz 4.6</span>
     </div>
     <h2 style="margin-top:12px;font-size:1.38rem;line-height:1.18">${esc(st.title)}</h2>
     <p class="sm" style="margin-top:5px;opacity:.88">${esc(st.sub)}</p>
@@ -795,8 +800,10 @@ export function renderToday(root) {
     };
     bindPollEvents();
 
-    // Подгружаем свежие голоса опроса из Supabase в фоне (без тормозов рендера!)
+    // Подгружаем свежие голоса опроса из Supabase в фоне (с защитой от гонки при быстрой смене языка!)
+    const mySeq = ++todayRenderSeq;
     fetchActivePoll().then((fresh) => {
+      if (mySeq !== todayRenderSeq) return;
       activePoll = fresh;
       const card = root.querySelector('#td-poll-card');
       if (card) {

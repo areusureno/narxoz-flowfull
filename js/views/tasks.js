@@ -9,7 +9,7 @@ import { getCourses, getCourseById } from '../courses.js';
 import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet, formatRelativeSync } from '../connectors/canvas.js';
 import { explainHomeworkAI } from '../ai.js';
 import { icon } from '../icons.js';
-import { t } from '../i18n.js';
+import { t, getLang } from '../i18n.js';
 import { esc, formatDue, isBurningTask, showToast, openSheet, renderHintBox } from '../ui.js';
 import { updateTopGradesBadge } from '../widgets/grades-drawer.js';
 import { haptic } from '../telegram.js';
@@ -149,7 +149,7 @@ export function renderTasks(root) {
 
     <!-- Фильтр по курсу -->
     <div class="chips">
-      <button type="button" class="chip${subjectFilter === 'all' ? ' active' : ''}" data-tk-s="all">Все курсы</button>
+      <button type="button" class="chip${subjectFilter === 'all' ? ' active' : ''}" data-tk-s="all">${getLang() === 'kz' ? 'Барлық пәндер' : getLang() === 'en' ? 'All courses' : 'Все курсы'}</button>
       ${courses.map((c) => `<button type="button" class="chip${subjectFilter === c.id ? ' active' : ''}" data-tk-s="${esc(c.id)}">${esc(c.short || c.name)}</button>`).join('')}
     </div>
 

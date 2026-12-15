@@ -218,7 +218,7 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
       const studentEnr = enrollments.find((e) => String(e.type || '').includes('student')) || enrollments[0] || {};
       const canvasCurrentScore = typeof studentEnr.computed_current_score === 'number'
         ? studentEnr.computed_current_score
-        : null;
+        : (typeof studentEnr.computed_final_score === 'number' ? studentEnr.computed_final_score : null);
 
       courses.push({
         canvasId: courseId,
@@ -443,6 +443,7 @@ async function syncCanvasViaApi(baseUrl: string, token: string) {
 
   return {
     profile: {
+      id: String(profile?.id || ''),
       name: String(profile?.name || ''),
       email: String(profile?.primary_email || profile?.login_id || ''),
       icsUrl: String(profile?.calendar?.ics || ''),

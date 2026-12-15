@@ -8,7 +8,7 @@ import {
   db, commitPersonalState, getSubjectGrade, replacePersonalSchedule,
   appendPersonalSchedule, adoptMatchingManualCourses, computeAcademicCalendar, updateLocalProfile,
 } from '../db.js';
-import { matchCourseByCodeOrName } from '../courses.js';
+import { matchCourseByCodeOrName, resolveBuiltinCourseId, baseCourseCode } from '../courses.js';
 import { formatRelativeSync } from './canvas.js';
 import { parseDuGradesScreenshotAI, parseScheduleScreenshotAI } from '../ai.js';
 import { icon } from '../icons.js';
@@ -96,16 +96,21 @@ box.querySelector('#nf-cp').onclick=async()=>{try{await navigator.clipboard.writ
 
 function resolveCourseId(item) {
   const text = `${item?.code || ''} ${item?.courseCode || ''} ${item?.courseName || ''} ${item?.name || ''}`;
-  const matched = matchCourseByCodeOrName(text);
   const normCode = String(item?.code || item?.courseCode || '').toUpperCase().trim();
-  const isBuiltin =
-    (matched === 'linalg' && /math1001|линал|линейн/i.test(text))
-    || (matched === 'calc1' && /math1002|матан|анализ|calc/i.test(text))
-    || (matched === 'algo' && /css1001|алго|программ|java/i.test(text))
-    || (matched === 'ethics' && /ged1111|этик|письм|ethics/i.test(text))
-    || (matched === 'english' && /enl1010|иностр|англ|english/i.test(text));
-  if (isBuiltin) return matched;
-  // Если курс уже есть среди реальных Canvas-курсов студента (любой специальности) — склеиваем с ним!
+  const base = baseCourseCode(normCode || text);
+
+  // 1) Если курс с таким базовым кодом уже синхронизирован из Canvas (FIN1001, CSS1002, MATH1004, LAW1001 и др.) — склеиваем в ОДНУ карточку!
+  if (base && /^[A-Z]{2,5}\d{3,4}$/.test(base)) {
+    const existingByCode = (db.personal.customCourses || []).find((c) => baseCourseCode(c.code || c.name) === base);
+    if (existingByCode) return existingByCode.id;
+  }
+
+  // 2) Строгое совпадение с 5 встроенными модулями (без ложных склеек!)
+  const builtinId = resolveBuiltinCourseId(text);
+  if (builtinId) return builtinId;
+
+  // 3) Совпадение по имени с уже существующими курсами студента
+  const matched = matchCourseByCodeOrName(text);
   if (matched && !['linalg', 'calc1', 'algo', 'ethics', 'english'].includes(matched)) return matched;
   if (item?.streamId) return `du-stream-${item.streamId}`;
   if (normCode) return `du-${normCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
@@ -287,6 +292,16 @@ export function applyDuSyncPayload(payload, { syncSchedule = true } = {}) {
 }
 
 export function disconnectDu() {
+  // Очищаем расписание и DU-снимки, чтобы при переключении на другого студента старые пары не оставались
+  db.personal.customSchedule = null;
+  db.personal.customCourses = (db.personal.customCourses || []).filter((c) => c && (c.canvasId || c.manual || !String(c.id || '').startsWith('du-')));
+  db.personal.exams = (db.personal.exams || []).filter((e) => e.source !== 'DU');
+  db.personal.duNotifications = [];
+  for (const g of Object.values(db.personal.grades || {})) {
+    if (!g) continue;
+    delete g.duSnap;
+    if (g.rk1Source === 'du') { g.rk1 = 0; delete g.rk1Source; }
+  }
   db.personal.syncMeta = {
     ...(db.personal.syncMeta || {}),
     duConnected: false,

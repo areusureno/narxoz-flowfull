@@ -308,12 +308,21 @@ export async function initDB() {
   const cleanGroup = savedProfile?.groupCode && !/IT-1/i.test(savedProfile.groupCode)
     ? savedProfile.groupCode
     : CONFIG.DEFAULT_GROUP;
+  const savedEmail = savedProfile?.email || db.session?.user?.email || '';
+  const loginHandle = savedEmail.includes('@') ? savedEmail.split('@')[0] : '';
+  const rawDisplay = savedProfile?.displayName || '';
+  const resolvedDisplay = (rawDisplay && rawDisplay !== 'Студент')
+    ? rawDisplay
+    : (loginHandle || tgUser?.displayName || 'Студент');
   db.profile = {
-    displayName: savedProfile?.displayName || tgUser?.displayName || 'Студент',
+    displayName: resolvedDisplay,
     major: savedProfile?.major || CONFIG.DEFAULT_MAJOR,
     groupCode: cleanGroup,
     role: 'student', // Роль админа ВСЕГДА подтверждается только с сервера Supabase!
-    email: savedProfile?.email || '',
+    email: savedEmail,
+    refCode: savedProfile?.refCode || '',
+    refCount: Number(savedProfile?.refCount) || 0,
+    referredBy: savedProfile?.referredBy || null,
   };
 
   db.banner = '';
@@ -454,17 +463,27 @@ async function syncAuthenticatedUser() {
       restFetch(`nf2_user_state?user_id=eq.${uid}&select=*`, { requireAuth: true }),
     ]);
     const prof = Array.isArray(profiles) ? profiles[0] : null;
+    const sessEmail = db.session?.user?.email || db.profile.email || '';
+    const loginHandle = sessEmail.includes('@') ? sessEmail.split('@')[0] : '';
     if (prof) {
+      const serverName = String(prof.display_name || '').trim();
+      const effectiveName = (serverName && serverName !== 'Студент')
+        ? serverName
+        : (loginHandle || db.profile.displayName || 'Студент');
       db.profile = {
-        displayName: prof.display_name || db.profile.displayName,
+        displayName: effectiveName,
         major: prof.major || db.profile.major,
         groupCode: prof.group_code || db.profile.groupCode,
         role: prof.role === 'admin' ? 'admin' : 'student',
-        email: db.session?.user?.email || '',
+        email: sessEmail,
         refCode: prof.ref_code || db.profile.refCode || '',
         refCount: Number(prof.ref_count) || 0,
         referredBy: prof.referred_by || null,
       };
+      write(LS.profile, db.profile);
+    } else if (loginHandle && (!db.profile.displayName || db.profile.displayName === 'Студент')) {
+      db.profile.displayName = loginHandle;
+      db.profile.email = sessEmail;
       write(LS.profile, db.profile);
     }
     if (!db.profile.referredBy) {
@@ -560,7 +579,14 @@ export function shouldShowAuthGate() {
   return !isAuthenticated() && !isGuestMode();
 }
 
-// Если студент вводит эску (например s00000000) без @, автоматически добавляем @narxoz.kz
+// Извлекаем чистый логин (например s26000000) для отображения в собственном Профиле (публично НЕ раскрывается!)
+export function getLoginHandle() {
+  const mail = String(db.session?.user?.email || db.profile?.email || '').trim();
+  if (!mail) return '';
+  return mail.includes('@') ? mail.split('@')[0] : mail;
+}
+
+// Если студент вводит эску (например s26000000) без @, автоматически добавляем @narxoz.kz
 export function normalizeLoginToEmail(raw) {
   const clean = String(raw || '').trim().toLowerCase();
   if (!clean) return '';
@@ -571,12 +597,29 @@ export function normalizeLoginToEmail(raw) {
   return clean;
 }
 
+// Регистрация строго через студенческую эску Narxoz (без личной Gmail/Mail.ru почты!)
+export function isValidNarxozSignupId(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (clean.includes('@')) {
+    return /^[smd][0-9]{5,12}@narxoz\.kz$/i.test(clean);
+  }
+  return /^[smd][0-9]{5,12}$/i.test(clean);
+}
+
 export async function signUpWithEmail({ email, password, displayName }) {
-  const cleanEmail = normalizeLoginToEmail(email);
-  if (!cleanEmail.includes('@')) return { error: 'Укажи свою эску Narxoz (например, s00000000) или email' };
+  const rawInput = String(email || '').trim().toLowerCase();
+  if (!isValidNarxozSignupId(rawInput)) {
+    if (rawInput.includes('@') && !rawInput.endsWith('@narxoz.kz')) {
+      return { error: 'Личную почту (Gmail / Mail.ru и др.) вводить не нужно — регистрируйся строго по своей эске Narxoz (например: s26000000)!' };
+    }
+    return { error: 'Введи свою студенческую эску Narxoz (например: s26000000 — буква s и цифры)' };
+  }
+  const cleanEmail = normalizeLoginToEmail(rawInput);
   if (!password || password.length < 6) return { error: 'Пароль — минимум 6 символов' };
 
-  const cleanName = String(displayName || '').trim() || cleanEmail.split('@')[0];
+  const loginHandle = cleanEmail.split('@')[0];
+  const cleanName = String(displayName || '').trim() || loginHandle;
 
   try {
     const data = await authFetch('signup', {
@@ -599,6 +642,10 @@ export async function signUpWithEmail({ email, password, displayName }) {
       db.profile.email = cleanEmail;
       write(LS.profile, db.profile);
       await syncFromCloud().catch(() => {});
+      // Гарантируем, что в профиле сразу показывается логин/имя, а не «Студент»
+      if (!db.profile.displayName || db.profile.displayName === 'Студент') {
+        await updateLocalProfile({ displayName: cleanName }).catch(() => {});
+      }
       return { ok: true };
     }
 
@@ -615,7 +662,7 @@ export async function signUpWithEmail({ email, password, displayName }) {
     if (/already registered|already exists/i.test(String(err.message || ''))) {
       const autoIn = await signInWithEmail({ email: cleanEmail, password });
       if (autoIn.ok) return { ok: true };
-      return { error: 'Этот логин уже зарегистрирован — войди со своим паролем или нажми «Забыли пароль?»' };
+      return { error: 'Эта эска уже зарегистрирована — перейди во вкладку «Вход» или нажми «Забыли пароль?»' };
     }
     return { error: err.message };
   }
@@ -1338,7 +1385,9 @@ export function restoreHiddenCourses() {
 
 // Анонимный авторский бейдж («Имя Ф.»)
 export function getPublicAuthorTag() {
-  return formatShortPublicName(db.profile.displayName || db.personal.duMeta?.fullName || db.personal.syncMeta?.canvasUserName || '');
+  const dn = String(db.profile.displayName || '').trim();
+  const safeDisplay = /^[smd]\d{4,}$/i.test(dn) ? '' : dn;
+  return formatShortPublicName(safeDisplay || db.personal.duMeta?.fullName || db.personal.syncMeta?.canvasUserName || '');
 }
 
 // История диалогов универсального AI-Агента

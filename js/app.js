@@ -6,7 +6,7 @@
 import {
   initDB, db, isAdmin, isAuthenticated, shouldShowAuthGate,
   decodeScheduleShare, replacePersonalSchedule,
-  applyExternalSession, captureReferralFromUrl,
+  applyExternalSession, captureReferralFromUrl, getLoginHandle,
 } from './db.js';
 import { CONFIG } from './config.js';
 import { openAuthGate } from './auth-gate.js';
@@ -17,8 +17,8 @@ import {
   initTelegram, isTelegram, getTelegramStartParam, tryTelegramWebAppAuth,
   syncTelegramTheme, setTelegramBackButton, haptic,
 } from './telegram.js';
-import { initialsOf, showToast, celebrateConfetti } from './ui.js';
-import { openGradesDrawer, updateTopGradesBadge } from './widgets/grades-drawer.js';
+import { initialsOf, showToast, celebrateConfetti, closeSheet } from './ui.js';
+import { openGradesDrawer, closeGradesDrawer, updateTopGradesBadge } from './widgets/grades-drawer.js';
 import { renderFabDock, openFloatingFocus, toggleFloatingAI, closeFabPanels } from './widgets/fab-dock.js';
 import { maybeStartTourOnFirstVisit } from './tour.js';
 
@@ -78,7 +78,12 @@ function refreshShellMeta() {
   const groupSub = document.getElementById('brand-group-sub');
   if (groupSub) groupSub.textContent = db.profile.groupCode || CONFIG.DEFAULT_GROUP;
   const initEl = document.getElementById('profile-avatar-initials');
-  if (initEl) initEl.textContent = initialsOf(db.profile.displayName);
+  if (initEl) {
+    const labelForInit = (db.profile.displayName && db.profile.displayName !== 'Студент')
+      ? db.profile.displayName
+      : (getLoginHandle() || 'NF');
+    initEl.textContent = initialsOf(labelForInit);
+  }
 
   const authed = isAuthenticated();
   const loginPill = document.getElementById('login-pill-btn');
@@ -261,7 +266,12 @@ document.getElementById('lang-btn')?.addEventListener('click', () => {
   renderFabDock();
 });
 
-window.addEventListener('hashchange', () => render());
+window.addEventListener('hashchange', () => {
+  closeSheet();
+  closeGradesDrawer();
+  closeFabPanels();
+  render();
+});
 window.addEventListener('nf:data-updated', () => {
   updateTopGradesBadge();
   render();

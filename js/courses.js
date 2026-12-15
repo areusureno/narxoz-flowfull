@@ -1,12 +1,13 @@
-// Единый универсальный слой курсов Narxoz Flow 4.2 (для ВСЕХ факультетов и специальностей Narxoz):
+// Единый универсальный слой курсов Narxoz Flow 4.6 (для ВСЕХ факультетов, курсов и языков RU / KZ / EN):
 // - Чистый пустой старт: показывает только реальные курсы студента (из Canvas, DU или добавленные вручную)
-// - Автоматически очищает названия (ALL CAPS, префиксы 202610:, коды потоков) и подбирает единый цвет курса
-// - Если курс совпадает с одним из 5 встроенных модулей (MATH1001/1002, CSS1001, GED1111, ENL1010) — бонусом открывает 55 готовых конспектов
+// - Строгое сопоставление кодов: CSS1002 (ООП), MATH1004 (Матан II), Финансовый анализ и др. НИКОГДА не склеиваются с чужими предметами!
+// - Полная локализация названий предметов при переключении языка RU / KZ / EN (40+ курсов Нархоза + умный словарь)
 import { SUBJECTS } from '../data/schedule.js';
 import {
   db, getSubjectGrade, getAllTasks, isTaskDone, getTopicsForSubject,
-  getSubjectStudyStats, getTeachersForSubject,
+  getSubjectStudyStats, getTeachersForSubject, computeAcademicCalendar,
 } from './db.js';
+import { getLang } from './i18n.js';
 import { calculateUniversalCourseScore } from './grades-math.js';
 
 const DYNAMIC_PALETTE = [
@@ -15,40 +16,93 @@ const DYNAMIC_PALETTE = [
   '#0284C7', '#CA8A04', '#9333EA', '#E11D48',
 ];
 
-// Общеуниверситетский словарь кодов Narxoz (IT, Экономика, Финансы, Право, Менеджмент, Маркетинг, Общие)
+// Общеуниверситетский трёхъязычный словарь курсов Narxoz (RU / KZ / EN)
 const HUMAN_COURSE_MAP = {
-  MATH1001: { name: 'Линейная алгебра', short: 'Линал' },
-  MATH1002: { name: 'Математический анализ I', short: 'Матан I' },
-  MATH1003: { name: 'Дискретная математика', short: 'Дискретка' },
-  MATH1004: { name: 'Математический анализ II', short: 'Матан II' },
-  CSS1001: { name: 'Алгоритмизация и программирование', short: 'АиП' },
-  CSS1002: { name: 'Объектно-ориентированное программирование', short: 'ООП' },
-  ICT1214: { name: 'Информационно-коммуникационные технологии', short: 'ИКТ' },
-  GED1111: { name: 'Этические принципы и письмо', short: 'Этика' },
-  ENL1010: { name: 'Иностранный язык', short: 'Иностранный язык' },
-  ECN1001: { name: 'Микроэкономика', short: 'Микроэконом.' },
-  ECN1002: { name: 'Макроэкономика', short: 'Макроэконом.' },
-  FIN1001: { name: 'Финансы', short: 'Финансы' },
-  FIN2001: { name: 'Корпоративные финансы', short: 'Корп. финансы' },
-  ACC1001: { name: 'Бухгалтерский учёт', short: 'Бухучёт' },
-  ACC2001: { name: 'Финансовый учёт I', short: 'Фин. учёт I' },
-  MGT1001: { name: 'Основы менеджмента', short: 'Менеджмент' },
-  MKT1001: { name: 'Основы маркетинга', short: 'Маркетинг' },
-  LAW1001: { name: 'Основы права', short: 'Основы права' },
-  STAT1001: { name: 'Статистика', short: 'Статистика' },
-  HIST1001: { name: 'История Казахстана', short: 'История РК' },
-  PHI1001: { name: 'Философия', short: 'Философия' },
-  SOC1001: { name: 'Социология', short: 'Социология' },
-  PSY1001: { name: 'Психология', short: 'Психология' },
-  KAZ1001: { name: 'Казахский язык', short: 'Қазақ тілі' },
-  RUS1001: { name: 'Русский язык', short: 'Русский язык' },
-  PED1001: { name: 'Физическая культура', short: 'Физкультура' },
+  MATH1001: { ru: 'Линейная алгебра', kz: 'Сызықтық алгебра', en: 'Linear Algebra', sRu: 'Линал', sKz: 'Сыз. алгебра', sEn: 'Lin. Algebra' },
+  MATH1002: { ru: 'Математический анализ I', kz: 'Математикалық талдау I', en: 'Calculus I', sRu: 'Матан I', sKz: 'Мат. талдау I', sEn: 'Calculus I' },
+  MATH1003: { ru: 'Дискретная математика', kz: 'Дискретті математика', en: 'Discrete Mathematics', sRu: 'Дискретка', sKz: 'Дискретті мат.', sEn: 'Discrete Math' },
+  MATH1004: { ru: 'Математический анализ II', kz: 'Математикалық талдау II', en: 'Calculus II', sRu: 'Матан II', sKz: 'Мат. талдау II', sEn: 'Calculus II' },
+  MATH2001: { ru: 'Теория вероятностей и статистика', kz: 'Ықтималдықтар теориясы және статистика', en: 'Probability & Statistics', sRu: 'Тервер', sKz: 'Ықтималдық', sEn: 'Probability' },
+  CSS1001: { ru: 'Алгоритмизация и программирование', kz: 'Алгоритмдеу және бағдарламалау', en: 'Algorithms & Programming', sRu: 'АиП', sKz: 'АжБ', sEn: 'Algo & Prog' },
+  CSS1002: { ru: 'Объектно-ориентированное программирование', kz: 'Объектіге-бағытталған бағдарламалау', en: 'Object-Oriented Programming', sRu: 'ООП', sKz: 'ОББ', sEn: 'OOP' },
+  CSS2001: { ru: 'Структуры данных и алгоритмы', kz: 'Деректер құрылымдары және алгоритмдер', en: 'Data Structures & Algorithms', sRu: 'DSA', sKz: 'ДҚА', sEn: 'DSA' },
+  CSS2002: { ru: 'Базы данных', kz: 'Деректер қоры', en: 'Database Systems', sRu: 'Базы данных', sKz: 'Деректер қоры', sEn: 'Databases' },
+  CSS2003: { ru: 'Веб-программирование', kz: 'Веб-бағдарламалау', en: 'Web Programming', sRu: 'Веб-прог.', sKz: 'Веб-бағд.', sEn: 'Web Dev' },
+  ICT1214: { ru: 'Информационно-коммуникационные технологии', kz: 'Ақпараттық-коммуникациялық технологиялар', en: 'Information & Communication Tech', sRu: 'ИКТ', sKz: 'АКТ', sEn: 'ICT' },
+  ICT1001: { ru: 'Информационно-коммуникационные технологии', kz: 'Ақпараттық-коммуникациялық технологиялар', en: 'Information & Communication Tech', sRu: 'ИКТ', sKz: 'АКТ', sEn: 'ICT' },
+  GED1111: { ru: 'Этические принципы и письмо', kz: 'Этикалық қағидаттар және академиялық жазу', en: 'Ethics & Academic Writing', sRu: 'Этика', sKz: 'Этика', sEn: 'Ethics' },
+  ENL1010: { ru: 'Иностранный язык', kz: 'Шет тілі', en: 'Foreign Language', sRu: 'Английский', sKz: 'Шет тілі', sEn: 'English' },
+  ENL2001: { ru: 'Деловой английский язык', kz: 'Іскерлік ағылшын тілі', en: 'Business English', sRu: 'Деловой англ.', sKz: 'Іскерлік ағыл.', sEn: 'Bus. English' },
+  ECN1001: { ru: 'Микроэкономика', kz: 'Микроэкономика', en: 'Microeconomics', sRu: 'Микроэконом.', sKz: 'Микроэконом.', sEn: 'Microecon.' },
+  ECN1002: { ru: 'Макроэкономика', kz: 'Макроэкономика', en: 'Macroeconomics', sRu: 'Макроэконом.', sKz: 'Макроэконом.', sEn: 'Macroecon.' },
+  ECN2001: { ru: 'Эконометрика', kz: 'Эконометрика', en: 'Econometrics', sRu: 'Эконометрика', sKz: 'Эконометрика', sEn: 'Econometrics' },
+  FIN1001: { ru: 'Финансы', kz: 'Қаржы', en: 'Finance', sRu: 'Финансы', sKz: 'Қаржы', sEn: 'Finance' },
+  FIN2001: { ru: 'Корпоративные финансы', kz: 'Корпоративтік қаржы', en: 'Corporate Finance', sRu: 'Корп. финансы', sKz: 'Корп. қаржы', sEn: 'Corp. Finance' },
+  FIN2002: { ru: 'Финансовый анализ', kz: 'Қаржылық талдау', en: 'Financial Analysis', sRu: 'Финанализ', sKz: 'Қарж. талдау', sEn: 'Fin. Analysis' },
+  ACC1001: { ru: 'Бухгалтерский учёт', kz: 'Бухгалтерлік есеп', en: 'Accounting', sRu: 'Бухучёт', sKz: 'Бух. есеп', sEn: 'Accounting' },
+  ACC2001: { ru: 'Финансовый учёт I', kz: 'Қаржылық есеп I', en: 'Financial Accounting I', sRu: 'Фин. учёт I', sKz: 'Қарж. есеп I', sEn: 'Fin. Acc. I' },
+  MGT1001: { ru: 'Основы менеджмента', kz: 'Менеджмент негіздері', en: 'Principles of Management', sRu: 'Менеджмент', sKz: 'Менеджмент', sEn: 'Management' },
+  MKT1001: { ru: 'Основы маркетинга', kz: 'Маркетинг негіздері', en: 'Principles of Marketing', sRu: 'Маркетинг', sKz: 'Маркетинг', sEn: 'Marketing' },
+  LAW1001: { ru: 'Основы права', kz: 'Құқық негіздері', en: 'Fundamentals of Law', sRu: 'Основы права', sKz: 'Құқық негіздері', sEn: 'Law Basics' },
+  LAW2001: { ru: 'Гражданское право', kz: 'Азаматтық құқық', en: 'Civil Law', sRu: 'Гражд. право', sKz: 'Азам. құқық', sEn: 'Civil Law' },
+  STAT1001: { ru: 'Статистика', kz: 'Статистика', en: 'Statistics', sRu: 'Статистика', sKz: 'Статистика', sEn: 'Statistics' },
+  HIST1001: { ru: 'История Казахстана', kz: 'Қазақстан тарихы', en: 'History of Kazakhstan', sRu: 'История РК', sKz: 'Қазақстан тарихы', sEn: 'History of KZ' },
+  PHI1001: { ru: 'Философия', kz: 'Философия', en: 'Philosophy', sRu: 'Философия', sKz: 'Философия', sEn: 'Philosophy' },
+  SOC1001: { ru: 'Социология', kz: 'Әлеуметтану', en: 'Sociology', sRu: 'Социология', sKz: 'Әлеуметтану', sEn: 'Sociology' },
+  PSY1001: { ru: 'Психология', kz: 'Психология', en: 'Psychology', sRu: 'Психология', sKz: 'Психология', sEn: 'Psychology' },
+  POL1001: { ru: 'Политология', kz: 'Саясаттану', en: 'Political Science', sRu: 'Политология', sKz: 'Саясаттану', sEn: 'Pol. Science' },
+  CUL1001: { ru: 'Культурология', kz: 'Мәдениеттану', en: 'Cultural Studies', sRu: 'Культурология', sKz: 'Мәдениеттану', sEn: 'Culturology' },
+  KAZ1001: { ru: 'Казахский язык', kz: 'Қазақ тілі', en: 'Kazakh Language', sRu: 'Казахский яз.', sKz: 'Қазақ тілі', sEn: 'Kazakh Lang' },
+  RUS1001: { ru: 'Русский язык', kz: 'Орыс тілі', en: 'Russian Language', sRu: 'Русский яз.', sKz: 'Орыс тілі', sEn: 'Russian Lang' },
+  PED1001: { ru: 'Физическая культура', kz: 'Дене шынықтыру', en: 'Physical Education', sRu: 'Физкультура', sKz: 'Дене шынықт.', sEn: 'PE / Sports' },
+  ENT1001: { ru: 'Основы предпринимательства', kz: 'Кәсіпкерлік негіздері', en: 'Entrepreneurship', sRu: 'Предприним.', sKz: 'Кәсіпкерлік', sEn: 'Entrepreneurship' },
 };
 
+// Фолбэк-словарь для перевода названий курсов без стандартного кода (по ключевым фразам)
+const TITLE_TRANSLATION_RULES = [
+  { re: /линейн.*алгебр|сызықтық.*алгебр|linear\s+algebra/i, code: 'MATH1001' },
+  { re: /математическ.*анализ\s*(ii|2)\b|математикалық\s*талдау\s*(ii|2)\b|calculus\s*(ii|2)\b/i, code: 'MATH1004' },
+  { re: /математическ.*анализ\s*(i|1)\b|математикалық\s*талдау\s*(i|1)\b|calculus\s*(i|1)\b/i, code: 'MATH1002' },
+  { re: /дискретн.*матем|дискретті.*матем|discrete\s+math/i, code: 'MATH1003' },
+  { re: /объектн.*ориентир|объектіге.*бағыт|object[\s-]+oriented/i, code: 'CSS1002' },
+  { re: /алгоритмизац|алгоритмдеу\s+және\s+бағдарлам|algorithms?\s*(and|&)\s*programming/i, code: 'CSS1001' },
+  { re: /структур.*данн|деректер\s+құрылым|data\s+structures/i, code: 'CSS2001' },
+  { re: /баз[аы]\s+данн|деректер\s+қоры|database/i, code: 'CSS2002' },
+  { re: /веб[\s-]+программ|веб[\s-]+бағдарлам|web\s+programming|web\s+dev/i, code: 'CSS2003' },
+  { re: /информационн.*коммуникац|ақпараттық.*коммуникац|\bикт\b|\bакт\b|\bict\b/i, code: 'ICT1214' },
+  { re: /этическ.*принцип|этикалық\s+қағидат|ethics\s*(and|&)\s*(academic\s+)?writing/i, code: 'GED1111' },
+  { re: /делов.*англ|іскерлік\s+ағыл|business\s+english/i, code: 'ENL2001' },
+  { re: /иностранн.*язык|шет\s+тілі|foreign\s+language/i, code: 'ENL1010' },
+  { re: /микроэконом|microecon/i, code: 'ECN1001' },
+  { re: /макроэконом|macroecon/i, code: 'ECN1002' },
+  { re: /эконометрик|econometric/i, code: 'ECN2001' },
+  { re: /корпоративн.*финанс|корпоративтік\s+қаржы|corporate\s+finance/i, code: 'FIN2001' },
+  { re: /финансов.*анализ|қаржылық\s+талдау|financial\s+analysis/i, code: 'FIN2002' },
+  { re: /^финансы$|^қаржы$|^finance$/i, code: 'FIN1001' },
+  { re: /финансов.*уч[её]т|қаржылық\s+есеп|financial\s+accounting/i, code: 'ACC2001' },
+  { re: /бухгалтерск|бухгалтерлік\s+есеп|^accounting$/i, code: 'ACC1001' },
+  { re: /менеджмент|management/i, code: 'MGT1001' },
+  { re: /маркетинг|marketing/i, code: 'MKT1001' },
+  { re: /гражданск.*прав|азаматтық\s+құқық|civil\s+law/i, code: 'LAW2001' },
+  { re: /основ.*права|құқық\s+негіздер|fundamentals?\s+of\s+law/i, code: 'LAW1001' },
+  { re: /истори.*казахстан|қазақстан\s+тарих|history\s+of\s+kazakhstan/i, code: 'HIST1001' },
+  { re: /философ|philosophy/i, code: 'PHI1001' },
+  { re: /социолог|әлеуметтану|sociology/i, code: 'SOC1001' },
+  { re: /психолог|psychology/i, code: 'PSY1001' },
+  { re: /политолог|саясаттану|political\s+science/i, code: 'POL1001' },
+  { re: /культуролог|мәдениеттану|cultural\s+studies/i, code: 'CUL1001' },
+  { re: /казахск.*язык|қазақ\s+тілі|kazakh\s+language/i, code: 'KAZ1001' },
+  { re: /русск.*язык|орыс\s+тілі|russian\s+language/i, code: 'RUS1001' },
+  { re: /физическ.*культур|дене\s+шынықт|physical\s+education/i, code: 'PED1001' },
+  { re: /предпринимательств|кәсіпкерлік|entrepreneurship/i, code: 'ENT1001' },
+  { re: /теория\s+вероятн|ықтималдық|probability/i, code: 'MATH2001' },
+  { re: /^статистика$|^statistics$/i, code: 'STAT1001' },
+];
+
 const PRESERVE_ACRONYMS = new Set([
-  'IT', 'ИТ', 'ИКТ', 'ООП', 'АИП', 'HR', 'PR', 'SQL', 'AI', 'ML', 'UX', 'UI',
-  'БД', 'МСФО', 'НДС', 'РК', 'СРС', 'GPA', 'B2B', 'B2C', 'SMM', 'SEO', 'ERP', 'CRM',
-  'I', 'II', 'III', 'IV', 'V', '1C', '1С', 'C++', 'C#', 'JS', 'PHP', 'HTML', 'CSS',
+  'IT', 'ИТ', 'ИКТ', 'АКТ', 'ООП', 'ОББ', 'АИП', 'HR', 'PR', 'SQL', 'AI', 'ML', 'UX', 'UI',
+  'БД', 'МСФО', 'НДС', 'РК', 'АБ', 'СРС', 'GPA', 'B2B', 'B2C', 'SMM', 'SEO', 'ERP', 'CRM',
+  'I', 'II', 'III', 'IV', 'V', '1C', '1С', 'C++', 'C#', 'JS', 'PHP', 'HTML', 'CSS', 'OOP', 'ICT', 'DSA',
 ]);
 
 function hashColor(seed) {
@@ -69,7 +123,6 @@ export function cleanRawCourseName(raw) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!s) return '';
-  // Если название полностью в ВЕРХНЕМ РЕГИСТРЕ (часто в Canvas Narxoz) — аккуратно переводим в читаемый регистр
   const letters = s.replace(/[^a-zA-Zа-яА-ЯёЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]/g, '');
   if (letters.length >= 6 && letters === letters.toUpperCase()) {
     const words = s.split(' ');
@@ -83,15 +136,33 @@ export function cleanRawCourseName(raw) {
   return s;
 }
 
-export function resolveHumanCourseTitle(codeOrName, fallbackName = '') {
+function pickMappedTitle(entry, lang) {
+  if (!entry) return null;
+  if (lang === 'kz') return { name: entry.kz || entry.ru, short: entry.sKz || entry.kz };
+  if (lang === 'en') return { name: entry.en || entry.ru, short: entry.sEn || entry.en };
+  return { name: entry.ru, short: entry.sRu || entry.ru };
+}
+
+export function resolveHumanCourseTitle(codeOrName, fallbackName = '', langOverride = null) {
+  const lang = langOverride || getLang() || 'ru';
   const base = baseCourseCode(codeOrName || fallbackName);
-  const mapped = HUMAN_COURSE_MAP[base];
   const raw = cleanRawCourseName(fallbackName || codeOrName || '');
-  if (mapped) {
-    const useName = (!raw || looksLikeCodeOnly(raw)) ? mapped.name : raw;
-    return { name: useName, short: mapped.short };
+
+  // 1) Точное совпадение по коду курса (MATH1001, FIN1001, CSS1002 и т.д.) -> живой перевод RU/KZ/EN!
+  if (HUMAN_COURSE_MAP[base]) {
+    return pickMappedTitle(HUMAN_COURSE_MAP[base], lang);
   }
-  const clean = raw || base || 'Дисциплина';
+
+  // 2) Умное совпадение по названию предмета -> живой перевод RU/KZ/EN!
+  const probe = `${raw} ${String(codeOrName || '')}`.trim();
+  for (const rule of TITLE_TRANSLATION_RULES) {
+    if (rule.re.test(probe) && HUMAN_COURSE_MAP[rule.code]) {
+      return pickMappedTitle(HUMAN_COURSE_MAP[rule.code], lang);
+    }
+  }
+
+  const defLabel = lang === 'kz' ? 'Пән' : lang === 'en' ? 'Course' : 'Дисциплина';
+  const clean = raw || base || defLabel;
   return { name: clean, short: clean.length > 20 ? `${clean.slice(0, 18)}…` : clean };
 }
 
@@ -105,25 +176,52 @@ export function baseCourseCode(str) {
   return m ? m[1] : norm;
 }
 
+// Строгое определение принадлежности к 5 встроенным модулям (БЕЗ коллизий для ООП, Матана II, Финансового анализа и других факультетов!)
+export function resolveBuiltinCourseId(codeOrName = '') {
+  const raw = String(codeOrName || '').trim();
+  if (!raw) return null;
+  const code = baseCourseCode(raw);
+  const hasExplicitCode = /^[A-Z]{2,5}\d{3,4}$/.test(code);
+
+  if (code === 'MATH1001') return 'linalg';
+  if (code === 'MATH1002') return 'calc1';
+  if (code === 'CSS1001') return 'algo';
+  if (code === 'GED1111') return 'ethics';
+  if (code === 'ENL1010') return 'english';
+
+  // Если у курса ЕСТЬ свой другой код (напр. CSS1002, MATH1004, FIN2002, ENL2001) — НИКОГДА не склеиваем его с чужим встроенным ID!
+  if (hasExplicitCode) return null;
+
+  const low = raw.toLowerCase();
+  if (/линал|линейн.*алгебр|сызықтық.*алгебр|linear\s+algebra/.test(low)) return 'linalg';
+  if (/матан\s*(1|i)\b|математический анализ\s*(1|i)\b(?!i)|математикалық талдау\s*(1|i)\b(?!i)|calculus\s*(1|i)\b(?!i)/.test(low)) return 'calc1';
+  if (/алгоритмизац|алгоритмдеу\s+және\s+бағдарлам/.test(low)) return 'algo';
+  if (/этические принципы|этикалық қағидат|ethics\s*(and|&)\s*(academic\s+)?writing/.test(low)) return 'ethics';
+  if (/^иностранный язык$|^шет тілі$|^foreign language$/.test(low)) return 'english';
+  return null;
+}
+
 // Возвращает ТОЛЬКО реальные курсы студента (пустой массив [] на свежем старте до синка Canvas / DU!)
 export function getCourses({ includeHidden = false } = {}) {
   const hiddenSet = new Set(Array.isArray(db.personal.hiddenCourseIds) ? db.personal.hiddenCourseIds : []);
   const renamed = db.personal.renamedCourses || {};
   const customList = Array.isArray(db.personal.customCourses) ? db.personal.customCourses : [];
+  const cal = computeAcademicCalendar();
   const result = [];
 
   for (let i = 0; i < customList.length; i++) {
     const incoming = customList[i];
     if (!incoming || (!incoming.name && !incoming.code)) continue;
     const inCode = baseCourseCode(incoming.code || incoming.name);
-    const builtin = SUBJECTS.find((s) => s.id === incoming.id || (inCode && baseCourseCode(s.code) === inCode));
+    const builtinId = resolveBuiltinCourseId(`${incoming.code || ''} ${incoming.name || ''}`);
+    const builtin = SUBJECTS.find((s) => s.id === incoming.id || (builtinId && s.id === builtinId));
 
     const id = incoming.id || builtin?.id || `course-${inCode.toLowerCase() || i}`;
     if (result.some((x) => x.id === id)) continue;
 
     const normCode = normalizeCode(incoming.code || builtin?.code || '');
     const human = resolveHumanCourseTitle(normCode, incoming.name || builtin?.name || '');
-    const defaultCredits = /физкульт|физическ|ped100|эдвайзер|куратор|спорт/i.test(`${normCode} ${human.name}`)
+    const defaultCredits = /физкульт|физическ|дене\s+шынықт|physical\s+ed|ped100|эдвайзер|куратор|спорт/i.test(`${normCode} ${human.name}`)
       ? 0
       : (builtin?.credits || 5);
 
@@ -136,13 +234,13 @@ export function getCourses({ includeHidden = false } = {}) {
       color: incoming.color || builtin?.color || hashColor(normCode || human.name),
       credits: incoming.credits !== undefined ? Number(incoming.credits) : defaultCredits,
       maxAbsences: Number(incoming.maxAbsences) || builtin?.maxAbsences || 6,
-      isCode: builtin?.isCode ?? /java|python|c\+\+|sql|web|algo|программ|алгоритм|code|css\d|cs\d|кибер|cyber|ict|базы данных|data struct/i.test(`${normCode} ${human.name}`),
+      isCode: builtin?.isCode ?? /java|python|c\+\+|sql|web|algo|программ|бағдарлам|алгоритм|code|css\d|cs\d|кибер|cyber|ict|базы данных|деректер қоры|data struct/i.test(`${normCode} ${human.name}`),
       syncedTeacher: incoming.teacherName || '',
       teachers: [],
       isBuiltin: Boolean(builtin),
       canvasId: incoming.canvasId || null,
       duStreamId: incoming.duStreamId || null,
-      term: incoming.term || db.personal.syncMeta?.semester || '2026-2027',
+      term: incoming.term || db.personal.syncMeta?.semester || cal.semester,
     });
   }
 
@@ -160,15 +258,21 @@ export function getCourses({ includeHidden = false } = {}) {
 }
 
 export function getCourseById(id) {
+  const lang = getLang();
   if (!id || id === 'general') {
-    return { id: 'general', code: '', name: 'Общее', short: 'Общее', color: '#D41333', credits: 5, isCode: false };
+    const gen = lang === 'kz' ? 'Жалпы' : lang === 'en' ? 'General' : 'Общее';
+    return { id: 'general', code: '', name: gen, short: gen, color: '#D41333', credits: 5, isCode: false };
   }
   const courses = getCourses({ includeHidden: true });
   const exact = courses.find((c) => c.id === id);
   if (exact) return exact;
-  // Поддержка исторических ID в Банке РК (например, от других студентов)
+
+  // Исторические встроенные ID (например, в общем Банке РК) тоже переводим под текущий язык!
   const builtin = SUBJECTS.find((s) => s.id === id);
-  if (builtin) return builtin;
+  if (builtin) {
+    const human = resolveHumanCourseTitle(builtin.code, builtin.name);
+    return { ...builtin, name: human.name, short: human.short };
+  }
   const human = resolveHumanCourseTitle(id, id);
   return {
     id,
@@ -187,17 +291,24 @@ export function matchCourseByCodeOrName(text) {
   const low = raw.toLowerCase();
   const courses = getCourses({ includeHidden: true });
 
-  if (code) {
+  // 1) Точное совпадение по базовому коду среди реальных курсов студента (FIN1001, CSS1002, MATH1004 и т.д.)
+  if (code && /^[A-Z]{2,5}\d{3,4}$/.test(code)) {
     const byCode = courses.find((c) => baseCourseCode(c.code) === code);
     if (byCode) return byCode.id;
   }
-  if (/линал|линейн|math1001/.test(low)) return 'linalg';
-  if (/матан.*1|математический анализ\s*i\b|math1002/.test(low)) return 'calc1';
-  if (/алго|программ|java|css1001/.test(low)) return 'algo';
-  if (/этик|письм|ged1111/.test(low)) return 'ethics';
-  if (/иностр|англ|english|enl1010/.test(low)) return 'english';
 
-  const byName = courses.find((c) => c.short && (low.includes(c.short.toLowerCase()) || low.includes(c.name.toLowerCase().slice(0, 10))));
+  // 2) Строгое совпадение с 5 встроенными модулями (без ложных срабатываний на другие курсы!)
+  const builtinId = resolveBuiltinCourseId(raw);
+  if (builtinId) return builtinId;
+
+  // 3) Совпадение по имени среди реальных курсов студента (учитывая все 3 языка!)
+  const byName = courses.find((c) => {
+    const cLow = c.name.toLowerCase();
+    const sLow = (c.short || '').toLowerCase();
+    return (cLow.length >= 5 && low.includes(cLow))
+      || (sLow.length >= 4 && low.includes(sLow))
+      || (low.length >= 6 && cLow.includes(low.slice(0, 12)));
+  });
   return byName ? byName.id : null;
 }
 

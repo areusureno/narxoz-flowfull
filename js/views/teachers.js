@@ -10,10 +10,10 @@ import {
   getExamReports, addExamReport, hasVotedExamReport, toggleExamReportHelpful,
   flagExamReport, deleteExamReport, isAdmin, getPublicAuthorTag,
 } from '../db.js';
-import { getCourses, getCourseById } from '../courses.js';
+import { getCourses, getCourseById, resolveHumanCourseTitle } from '../courses.js';
 import { summarizeExamReportsAI } from '../ai.js';
 import { icon } from '../icons.js';
-import { t } from '../i18n.js';
+import { t, getLang } from '../i18n.js';
 import { esc, showToast, openSheet, celebrateConfetti, renderHintBox } from '../ui.js';
 import { haptic } from '../telegram.js';
 
@@ -189,7 +189,7 @@ function renderTeacherDetail(root, teacherId) {
     <section class="card stack-sm" style="border-left:4px solid ${teacher.color}">
       <div class="row-between" style="align-items:flex-start;gap:12px">
         <div>
-          <span class="badge badge-soft">${esc(teacher.subjectName)}</span>
+          <span class="badge badge-soft">${esc(resolveHumanCourseTitle(teacher.subjectId, teacher.subjectName).name)}</span>
           <h1 style="margin-top:8px">${esc(teacher.name)}</h1>
         </div>
         <div class="center" style="min-width:64px">
@@ -299,6 +299,10 @@ export function renderTeachers(root, seg1 = null) {
   }
 
   const allProfs = getAllTeachers();
+  const curLang = getLang();
+  const trAllSubjectsLbl = curLang === 'kz' ? 'Барлық пәндер' : curLang === 'en' ? 'All subjects' : 'Все предметы';
+  const trNewBadgeLbl = curLang === 'kz' ? 'Жаңа' : curLang === 'en' ? 'New' : 'Новый';
+  const trRevUnit = curLang === 'kz' ? 'пікір' : curLang === 'en' ? 'rev.' : 'отз.';
   const uniqueSubjects = Array.from(new Set(allProfs.map((p) => p.subjectName))).sort();
   const reports = getExamReports({ query });
 
@@ -306,7 +310,8 @@ export function renderTeachers(root, seg1 = null) {
     if (selectedSubject !== 'all' && p.subjectName !== selectedSubject) return false;
     if (query) {
       const q = query.toLowerCase();
-      return p.name.toLowerCase().includes(q) || p.subjectName.toLowerCase().includes(q);
+      const trSub = resolveHumanCourseTitle(p.subjectId, p.subjectName).name.toLowerCase();
+      return p.name.toLowerCase().includes(q) || p.subjectName.toLowerCase().includes(q) || trSub.includes(q);
     }
     return true;
   });
@@ -376,22 +381,26 @@ export function renderTeachers(root, seg1 = null) {
         </div>
 
         <div class="chips">
-          <button type="button" class="chip${selectedSubject === 'all' ? ' active' : ''}" data-psub="all">Все предметы (${allProfs.length})</button>
-          ${uniqueSubjects.map((sn) => `<button type="button" class="chip${selectedSubject === sn ? ' active' : ''}" data-psub="${esc(sn)}">${esc(sn.length > 26 ? `${sn.slice(0, 24)}…` : sn)}</button>`).join('')}
+          <button type="button" class="chip${selectedSubject === 'all' ? ' active' : ''}" data-psub="all">${esc(trAllSubjectsLbl)} (${allProfs.length})</button>
+          ${uniqueSubjects.map((sn) => {
+            const trSn = resolveHumanCourseTitle('', sn).name;
+            return `<button type="button" class="chip${selectedSubject === sn ? ' active' : ''}" data-psub="${esc(sn)}">${esc(trSn.length > 26 ? `${trSn.slice(0, 24)}…` : trSn)}</button>`;
+          }).join('')}
         </div>
 
         <div class="subjects-grid">
           ${filteredProfs.map((p) => {
             const st = getTeacherStats(p.id);
+            const trSub = resolveHumanCourseTitle(p.subjectId, p.subjectName).name;
             return `<a class="teacher-card" href="#teachers/${encodeURIComponent(p.id)}" style="border-left:3.5px solid ${p.color}">
               <div class="row-between" style="gap:10px;align-items:center">
                 <div style="min-width:0;flex:1">
                   <strong style="font-size:.96rem;display:block">${esc(p.name)}</strong>
-                  <span class="xs muted" style="display:block;margin-top:3px">${esc(p.subjectName)}</span>
+                  <span class="xs muted" style="display:block;margin-top:3px">${esc(trSub)}</span>
                 </div>
                 <div class="center" style="flex:none">
-                  <span class="badge ${st.count ? 'badge-amber' : 'badge-soft'} mono">${st.count ? `★ ${st.avg.toFixed(1)}` : 'Новый'}</span>
-                  <div class="xs muted" style="margin-top:2px">${st.count} отз.</div>
+                  <span class="badge ${st.count ? 'badge-amber' : 'badge-soft'} mono">${st.count ? `★ ${st.avg.toFixed(1)}` : esc(trNewBadgeLbl)}</span>
+                  <div class="xs muted" style="margin-top:2px">${st.count} ${esc(trRevUnit)}</div>
                 </div>
               </div>
             </a>`;

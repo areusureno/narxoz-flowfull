@@ -8,7 +8,7 @@ import {
   db, isAuthenticated, getFreshAccessToken, commitPersonalState,
   getSubjectGrade, importManyTasks, adoptMatchingManualCourses, computeAcademicCalendar,
 } from '../db.js';
-import { matchCourseByCodeOrName } from '../courses.js';
+import { matchCourseByCodeOrName, resolveBuiltinCourseId, baseCourseCode } from '../courses.js';
 import { parseCanvasICS } from '../ics.js';
 import { icon } from '../icons.js';
 import { esc, showToast, openSheet, closeSheet, celebrateConfetti } from '../ui.js';
@@ -58,7 +58,13 @@ async function callCanvasEdge(payload) {
       headers.apikey = CONFIG.SUPABASE_ANON_KEY;
       headers.Authorization = `Bearer ${jwt || CONFIG.SUPABASE_ANON_KEY}`;
     }
-    return fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
+    const ctrl = new AbortController();
+    const tmr = setTimeout(() => ctrl.abort(), 22000);
+    try {
+      return await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: ctrl.signal });
+    } finally {
+      clearTimeout(tmr);
+    }
   };
 
   let res = null;
@@ -96,25 +102,51 @@ async function callCanvasEdge(payload) {
 }
 
 // ── Мягкое слияние ответа Canvas API с локальным/облачным состоянием ──
+function clearCanvasSyncedData() {
+  const prevCustom = Array.isArray(db.personal.customCourses) ? db.personal.customCourses : [];
+  db.personal.customCourses = prevCustom.filter((c) => c && !c.canvasId && !String(c.id || '').startsWith('cv-course-'));
+  db.personal.tasks = (db.personal.tasks || []).filter((t) => t.source !== 'canvas' && !String(t.id || '').startsWith('cv-asg-'));
+  db.personal.exams = (db.personal.exams || []).filter((e) => e.source !== 'Canvas');
+  db.personal.courseMaterials = {};
+  db.personal.gradeBreakdown = {};
+  db.personal.recentFeedback = [];
+  const nextGrades = {};
+  for (const [cid, g] of Object.entries(db.personal.grades || {})) {
+    if (g && (g.rk1Source === 'du' || g.duSnap || g.manualSaved)) {
+      const cleaned = { ...g };
+      delete cleaned.canvasSnap;
+      delete cleaned.canvasCurrentScore;
+      if (cleaned.rk2Source === 'canvas') { cleaned.rk2 = 0; delete cleaned.rk2Source; }
+      if (cleaned.examSource === 'canvas') { cleaned.exam = 0; delete cleaned.examSource; }
+      nextGrades[cid] = cleaned;
+    }
+  }
+  db.personal.grades = nextGrades;
+}
+
 function mergeCanvasApiResponse(data) {
   const courseIdMap = new Map(); // canvasCourseId -> internal Narxoz Flow courseId
 
-  // 1. Курсы (подхватываем 5 встроенных по коду + добавляем любые новые динамические курсы + склеиваем ручные дубли!)
+  // Защита при переключении на Canvas ДРУГОГО студента: очищаем курсы/оценки предыдущего студента, чтобы они не перемешались!
+  const incomingUid = String(data.profile?.id || data.profile?.email || data.profile?.name || '').trim().toLowerCase();
+  const prevUid = String(db.personal.syncMeta?.canvasUserId || '').trim().toLowerCase();
+  const switchedStudent = Boolean(incomingUid && prevUid && incomingUid !== prevUid);
+  if (switchedStudent) {
+    clearCanvasSyncedData();
+  }
+
+  // 1. Курсы (строгое сопоставление по коду — без коллизий для ООП, Матана II, Финансов, Права и любых специальностей!)
   const cal = computeAcademicCalendar();
   let existingCustom = Array.isArray(db.personal.customCourses) ? [...db.personal.customCourses] : [];
   for (const c of Array.isArray(data.courses) ? data.courses : []) {
-    const matchedId = matchCourseByCodeOrName(`${c.code || ''} ${c.name || ''}`);
     const normCode = String(c.code || '').replace(/^20\d{4}:/, '').trim();
-    const isKnownBuiltin = ['linalg', 'calc1', 'algo', 'ethics', 'english'].includes(matchedId)
-      && (
-        (matchedId === 'linalg' && /math1001|линал|линейн/i.test(`${normCode} ${c.name}`))
-        || (matchedId === 'calc1' && /math1002|матан|анализ|calc/i.test(`${normCode} ${c.name}`))
-        || (matchedId === 'algo' && /css1001|алго|программ|java/i.test(`${normCode} ${c.name}`))
-        || (matchedId === 'ethics' && /ged1111|этик|письм|ethics/i.test(`${normCode} ${c.name}`))
-        || (matchedId === 'english' && /enl1010|иностр|англ|english/i.test(`${normCode} ${c.name}`))
-      );
+    const baseCode = baseCourseCode(`${normCode} ${c.name || ''}`);
+    const builtinId = resolveBuiltinCourseId(`${normCode} ${c.name || ''}`);
+    const existingByCode = baseCode && /^[A-Z]{2,5}\d{3,4}$/.test(baseCode)
+      ? existingCustom.find((x) => baseCourseCode(x.code || x.name) === baseCode)
+      : null;
 
-    const internalId = isKnownBuiltin ? matchedId : `cv-course-${c.canvasId}`;
+    const internalId = builtinId || existingByCode?.id || `cv-course-${c.canvasId}`;
     courseIdMap.set(String(c.canvasId), internalId);
 
     const entry = {
@@ -247,14 +279,16 @@ function mergeCanvasApiResponse(data) {
     canvasConnected: true,
     canvasMode: 'api',
     canvasLastSync: Date.now(),
+    canvasUserId: incomingUid || db.personal.syncMeta?.canvasUserId || '',
     canvasUserName: data.profile?.name || db.personal.syncMeta?.canvasUserName || '',
     canvasSummary: data.summary || null,
-    semester: data.courses?.[0]?.term || db.personal.syncMeta?.semester || 'Осень 2026-2027',
+    semester: data.courses?.[0]?.term || db.personal.syncMeta?.semester || cal.semester,
   };
 
   commitPersonalState();
   return {
     mode: 'api',
+    switchedStudent,
     coursesCount: data.summary?.coursesCount || (data.courses || []).length,
     tasksCount: syncedTasks.length,
     materialsCount: data.summary?.materialsCount || 0,
@@ -356,11 +390,13 @@ export async function disconnectCanvas() {
       }).catch(() => {});
     }
   }
+  clearCanvasSyncedData();
   db.personal.syncMeta = {
     ...(db.personal.syncMeta || {}),
     canvasConnected: false,
     canvasMode: '',
     canvasLastSync: 0,
+    canvasUserId: '',
     canvasUserName: '',
     canvasSummary: null,
   };

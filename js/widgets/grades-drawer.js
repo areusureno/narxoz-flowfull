@@ -4,7 +4,7 @@
 // - Детектор расхождений Canvas ↔ AIS DU (Auto-Audit) + 1-клик генератор письма преподавателю!
 import {
   db, computeSemesterGPA, getAllTasks, isTaskDone, getFocusStreak,
-  getCreditPriceKzt, setCreditPriceKzt,
+  getCreditPriceKzt, setCreditPriceKzt, computeAcademicCalendar,
 } from '../db.js';
 import { getCourses, getCourseMetrics } from '../courses.js';
 import {
@@ -15,7 +15,7 @@ import { refreshCanvasSync, isCanvasConnected, openCanvasConnectSheet } from '..
 import { isDuConnected } from '../connectors/du.js';
 import { openFloatingAI } from './fab-dock.js';
 import { icon } from '../icons.js';
-import { t } from '../i18n.js';
+import { t, getLang } from '../i18n.js';
 import { esc, showToast, openSheet, renderHintBox } from '../ui.js';
 import { haptic } from '../telegram.js';
 
@@ -130,7 +130,7 @@ export function openWrappedSheet() {
     <div class="wrapped-card">
       <div class="row-between">
         <span class="badge" style="background:rgba(255,36,78,.22);color:#FF7A94">NARXOZ WRAPPED · ${esc(db.personal.syncMeta?.semester || '2026-2027')}</span>
-        <span class="mono xs" style="opacity:.7">4.4</span>
+        <span class="mono xs" style="opacity:.7">4.6</span>
       </div>
       <div>
         <div class="xs" style="opacity:.72;text-transform:uppercase;letter-spacing:.08em">Твой архетип семестра</div>
@@ -197,11 +197,23 @@ export function openGradesDrawer() {
     const mismatches = detectCanvasDuMismatches(metrics);
     const bothSynced = isCanvasConnected() && isDuConnected();
 
+    const curLang = getLang();
+    const cal = computeAcademicCalendar();
+    const dynSem = curLang === 'kz' ? cal.semesterKz : curLang === 'en' ? cal.semesterEn : cal.semester;
+    const semLbl = (db.personal.syncMeta?.semester && !/^Осень 2026-2027$/i.test(db.personal.syncMeta.semester))
+      ? db.personal.syncMeta.semester
+      : dynSem;
+    const crUnit = curLang === 'en' ? 'cr.' : 'кр.';
+    const rk1Lbl = curLang === 'kz' ? 'АБ1' : curLang === 'en' ? 'MT1' : 'ВСК1';
+    const rk2Lbl = curLang === 'kz' ? 'АБ2' : curLang === 'en' ? 'MT2' : 'ВСК2';
+    const rkSingleLbl = curLang === 'kz' ? 'АБ' : curLang === 'en' ? 'MT' : 'РК';
+    const sumLbl = curLang === 'kz' ? 'Жиынтық' : curLang === 'en' ? 'Summative' : 'Суммативно';
+
     box.innerHTML = `
       <div class="drawer-head">
         <div>
           <h2 style="font-size:1.15rem">${esc(t('grades.title'))}</h2>
-          <p class="xs muted">${esc(db.personal.syncMeta?.semester || '2026-2027')}</p>
+          <p class="xs muted">${esc(semLbl)}</p>
         </div>
         <div class="row" style="gap:6px">
           <button type="button" class="btn btn-xs btn-soft" id="gd-sync" title="${esc(t('today.refresh'))}">${icon('rotate', 14)}</button>
@@ -218,11 +230,11 @@ export function openGradesDrawer() {
           </div>
           ${courses.length ? `<span class="badge ${gpa.retakeRiskCount ? 'badge-crimson' : gpa.scholarshipSafe ? 'badge-green' : 'badge-amber'}">
             ${gpa.retakeRiskCount ? esc(t('grades.retakeRisk')) : gpa.scholarshipSafe ? '≥ 70% ✓' : '< 70%'}
-          </span>` : `<span class="badge badge-soft">Ожидает синк</span>`}
+          </span>` : `<span class="badge badge-soft">${curLang === 'en' ? 'Waiting for sync' : curLang === 'kz' ? 'Синх күтуде' : 'Ожидает синк'}</span>`}
         </div>
         <p class="xs muted" style="margin-top:6px">
           ${courses.length
-            ? `${gpa.scholarshipSafe ? esc(t('grades.scholarshipOk')) : esc(t('grades.scholarshipRisk'))} · ${gpa.totalCredits} кр.`
+            ? `${gpa.scholarshipSafe ? esc(t('grades.scholarshipOk')) : esc(t('grades.scholarshipRisk'))} · ${gpa.totalCredits} ${crUnit}`
             : 'Подключи Canvas LMS или AIS DU, чтобы здесь автоматически появились все твои дисциплины и живые баллы.'}
         </p>
         <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
@@ -283,10 +295,10 @@ export function openGradesDrawer() {
           const hint = targetHintText(score);
           const rt = retakeById.get(course.id);
           const rkSummary = score.scheme === 'summative'
-            ? `Суммативно: ${Math.round(score.total)}%`
+            ? `${sumLbl}: ${Math.round(score.total)}%`
             : score.scheme === '1rk'
-              ? `РК: ${Math.round(score.rk1)} · Final: ${Math.round(score.exam)}`
-              : `ВСК1: ${Math.round(score.rk1)} · ВСК2: ${Math.round(score.rk2)} · Final: ${Math.round(score.exam)}`;
+              ? `${rkSingleLbl}: ${Math.round(score.rk1)} · Final: ${Math.round(score.exam)}`
+              : `${rk1Lbl}: ${Math.round(score.rk1)} · ${rk2Lbl}: ${Math.round(score.rk2)} · Final: ${Math.round(score.exam)}`;
           return `<button type="button" class="grade-drawer-row" data-gd-course="${esc(course.id)}" style="--course-col:${course.color}">
             <div class="grade-drawer-top">
               <strong style="font-size:.92rem;line-height:1.25">${esc(course.name)}</strong>

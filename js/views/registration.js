@@ -14,7 +14,7 @@ import {
 } from '../db.js';
 import { getCourses, resolveHumanCourseTitle } from '../courses.js';
 import { icon } from '../icons.js';
-import { t } from '../i18n.js';
+import { t, getLang } from '../i18n.js';
 import { esc, showToast, openSheet, renderHintBox } from '../ui.js';
 import { haptic } from '../telegram.js';
 
@@ -350,6 +350,25 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
     const swaps = readJson(LS_SWAPS, []);
     const customImportedCount = readJson(LS_CUSTOM_SECS, []).length;
 
+    const curLang = getLang();
+    const trDayShort = (d) => (curLang === 'kz' ? (d.kz || d.short) : curLang === 'en' ? (d.en || d.short) : d.short);
+    const trStreamLang = (lg) => {
+      if (lg === 'ALL') return curLang === 'kz' ? 'Барлық тілдер' : curLang === 'en' ? 'All languages' : 'Все языки';
+      if (lg === 'Казахский') return curLang === 'kz' ? 'Қазақша' : curLang === 'en' ? 'Kazakh' : 'Казахский';
+      if (lg === 'Русский') return curLang === 'kz' ? 'Орысша' : curLang === 'en' ? 'Russian' : 'Русский';
+      if (lg === 'Английский') return curLang === 'kz' ? 'Ағылшынша' : curLang === 'en' ? 'English' : 'Английский';
+      return lg;
+    };
+    const trAllCoursesLbl = curLang === 'kz' ? 'Барлық пәндер' : curLang === 'en' ? 'All courses' : 'Все предметы';
+    const trAllLevelsLbl = curLang === 'kz' ? 'Барлық деңгей' : curLang === 'en' ? 'All levels' : 'Все уровни';
+    const trInPlanLbl = curLang === 'kz' ? '✓ Жоспарда' : curLang === 'en' ? '✓ In plan' : '✓ В плане';
+    const trAvailLbl = curLang === 'kz' ? 'Қолжетімді' : curLang === 'en' ? 'Available' : 'Доступен';
+    const trTbaTeacher = curLang === 'kz' ? 'Оқытушы нақтылануда' : curLang === 'en' ? 'Instructor TBA' : 'Преподаватель уточняется';
+    const trSlotDayShort = (rawShort) => {
+      const m = DAYS.find((x) => x.short === rawShort);
+      return m ? trDayShort(m) : rawShort;
+    };
+
     root.innerHTML = `<div class="view-in stack">
     <div class="row-between" style="flex-wrap:wrap;gap:10px">
       <div>
@@ -427,7 +446,7 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
               }
               dayItems.sort((a, b) => a.sl.start.localeCompare(b.sl.start));
               return `<div class="reg-day-col">
-                <strong class="xs muted" style="text-transform:uppercase">${esc(d.short)}</strong>
+                <strong class="xs muted" style="text-transform:uppercase">${esc(trDayShort(d))}</strong>
                 ${dayItems.length ? dayItems.map(({ sec, sl }) => `
                   <div class="reg-slot-pill${conflicts.has(sec.code) ? ' conflict' : ''}">
                     <div class="mono" style="font-weight:800">${esc(sl.start)}–${esc(sl.end)}</div>
@@ -443,25 +462,26 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
         <!-- Умный фильтр РУП (скрытие левых предметов + язык + уровень) -->
         <section class="card stack-sm">
           <div class="row-between" style="flex-wrap:wrap;gap:6px">
-            <strong class="sm">Фильтр потоков (${visibleSections.length} из ${allSections.length})</strong>
-            ${hiddenSubjects.size ? `<button type="button" class="btn btn-xs btn-soft" id="reg-unhide-all">Показать скрытые (${hiddenSubjects.size})</button>` : ''}
+            <strong class="sm">${curLang === 'kz' ? 'Ағындар сүзгісі' : curLang === 'en' ? 'Section filter' : 'Фильтр потоков'} (${visibleSections.length} / ${allSections.length})</strong>
+            ${hiddenSubjects.size ? `<button type="button" class="btn btn-xs btn-soft" id="reg-unhide-all">${curLang === 'kz' ? 'Жасырындарды көрсету' : curLang === 'en' ? 'Show hidden' : 'Показать скрытые'} (${hiddenSubjects.size})</button>` : ''}
           </div>
           <div class="chips">
-            <button type="button" class="chip${filterCourse === 'ALL' ? ' active' : ''}" data-fc="ALL">Все предметы</button>
+            <button type="button" class="chip${filterCourse === 'ALL' ? ' active' : ''}" data-fc="ALL">${esc(trAllCoursesLbl)}</button>
             ${uniqueCourses.map(([cc, cn]) => {
               if (hiddenSubjects.has(cc)) return '';
+              const trCourse = resolveHumanCourseTitle(cc, cn);
               return `<span class="chip${filterCourse === cc ? ' active' : ''}" style="padding-right:6px;gap:6px">
-                <button type="button" data-fc="${esc(cc)}">${esc(cc)} · ${esc(cn.slice(0, 18))}</button>
-                <button type="button" data-hide-sub="${esc(cc)}" title="Скрыть предмет (не по моей спец.)" style="opacity:.65">✕</button>
+                <button type="button" data-fc="${esc(cc)}">${esc(cc)} · ${esc(trCourse.short.slice(0, 20))}</button>
+                <button type="button" data-hide-sub="${esc(cc)}" title="${curLang === 'kz' ? 'Пәнді жасыру' : curLang === 'en' ? 'Hide subject' : 'Скрыть предмет (не по моей спец.)'}" style="opacity:.65">✕</button>
               </span>`;
             }).join('')}
           </div>
           <div class="chips">
             ${['ALL', 'Казахский', 'Русский', 'Английский'].map((lg) => `
-              <button type="button" class="chip${filterLang === lg ? ' active' : ''}" data-fl="${esc(lg)}">${lg === 'ALL' ? 'Все языки' : esc(lg)}</button>
+              <button type="button" class="chip${filterLang === lg ? ' active' : ''}" data-fl="${esc(lg)}">${esc(trStreamLang(lg))}</button>
             `).join('')}
             ${filterCourse === 'ENL1010' ? ['ALL', 'A1', 'A2', 'B1', 'B2', 'Narxoz Talks'].map((lv) => `
-              <button type="button" class="chip${filterLevel === lv ? ' active' : ''}" data-flv="${esc(lv)}">${lv === 'ALL' ? 'Все уровни' : esc(lv)}</button>
+              <button type="button" class="chip${filterLevel === lv ? ' active' : ''}" data-flv="${esc(lv)}">${lv === 'ALL' ? esc(trAllLevelsLbl) : esc(lv)}</button>
             `).join('') : ''}
           </div>
         </section>
@@ -471,6 +491,7 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
           ${visibleSections.map((sec) => {
             const picked = planCodes.includes(sec.code);
             const conflictWith = !picked ? hasConflictWithPlan(sec, planSections) : null;
+            const trSec = resolveHumanCourseTitle(sec.courseCode, sec.name);
             return `<article class="card stack-xs" style="${picked ? 'border-color:var(--crimson);background:var(--crimson-soft)' : ''}">
               <div class="row-between" style="gap:6px">
                 <span class="badge ${picked ? 'badge-crimson' : 'badge-soft'} mono">${esc(sec.code)}</span>
@@ -479,15 +500,15 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
                   ${sec.seats ? `<span class="badge badge-soft mono">${esc(sec.seats)}</span>` : ''}
                 </div>
               </div>
-              <strong style="font-size:.93rem">${esc(sec.name)}</strong>
-              <div class="xs muted">${esc(sec.teacher || 'Преподаватель уточняется')} · ${esc(sec.lang)}</div>
+              <strong style="font-size:.93rem">${esc(trSec.name)}</strong>
+              <div class="xs muted">${esc(sec.teacher || trTbaTeacher)} · ${esc(trStreamLang(sec.lang))}</div>
               <div class="row" style="flex-wrap:wrap;gap:4px">
-                ${(sec.slots || []).map((sl) => `<span class="rk-pill">${esc(sl.dayShort)} ${esc(sl.start)}</span>`).join('')}
+                ${(sec.slots || []).map((sl) => `<span class="rk-pill">${esc(trSlotDayShort(sl.dayShort))} ${esc(sl.start)}</span>`).join('')}
               </div>
               <div class="row-between" style="margin-top:4px;gap:6px">
-                ${conflictWith ? `<span class="xs" style="color:var(--crimson-strong)">⚠️ Конфликт с ${esc(conflictWith)}</span>` : `<span class="xs muted">${esc(sec.status || 'Доступен')}</span>`}
+                ${conflictWith ? `<span class="xs" style="color:var(--crimson-strong)">⚠️ ${esc(t('reg.conflict'))}: ${esc(conflictWith)}</span>` : `<span class="xs muted">${esc(sec.status || trAvailLbl)}</span>`}
                 <button type="button" class="btn btn-xs ${picked ? 'btn-primary' : 'btn-soft'}" data-pick-sec="${esc(sec.code)}">
-                  ${picked ? '✓ В плане' : `+ В ${t(`reg.plan${activePlan}`)}`}
+                  ${picked ? esc(trInPlanLbl) : `+ ${esc(t(`reg.plan${activePlan}`))}`}
                 </button>
               </div>
             </article>`;
@@ -504,26 +525,27 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
               <button type="button" class="chip${activePlan === pk ? ' active' : ''}" data-plan="${pk}">${esc(t(`reg.plan${pk}`))} (${(db.personal.regPlans?.[pk] || []).length})</button>
             `).join('')}
           </div>
-          <a class="btn btn-xs btn-primary" href="https://du.narxoz.kz/" target="_blank" rel="noopener">Открыть DU ${icon('externalLink', 12)}</a>
+          <a class="btn btn-xs btn-primary" href="https://du.narxoz.kz/" target="_blank" rel="noopener">DU ${icon('externalLink', 12)}</a>
         </div>
 
         ${renderHintBox('День Х! Нажимай «Копировать код» рядом с нужным потоком и вставляй в поиск на DU. Если поток забит — одним кликом переключись сверху на План Б или План В!', { iconName: 'zap', compact: true })}
 
         ${planSections.length ? `
           <div class="stack-sm">
-            ${planSections.map((sec) => `
-              <div class="card row-between" style="gap:10px;flex-wrap:wrap">
+            ${planSections.map((sec) => {
+              const trSec = resolveHumanCourseTitle(sec.courseCode, sec.name);
+              return `<div class="card row-between" style="gap:10px;flex-wrap:wrap">
                 <div style="flex:1;min-width:200px">
                   <div class="row" style="gap:6px;flex-wrap:wrap">
                     <strong class="mono" style="font-size:1.05rem;color:var(--crimson-strong)">${esc(sec.code)}</strong>
                     ${sec.seats ? `<span class="badge badge-soft mono">${esc(sec.seats)}</span>` : ''}
                   </div>
-                  <div style="font-weight:750;margin-top:3px">${esc(sec.name)}</div>
-                  <div class="xs muted">${esc(sec.teacher)} · ${(sec.slots || []).map((sl) => `${sl.dayShort} ${sl.start}`).join(', ')}</div>
+                  <div style="font-weight:750;margin-top:3px">${esc(trSec.name)}</div>
+                  <div class="xs muted">${esc(sec.teacher)} · ${(sec.slots || []).map((sl) => `${trSlotDayShort(sl.dayShort)} ${sl.start}`).join(', ')}</div>
                 </div>
                 <button type="button" class="btn btn-sm btn-primary" data-copy-sec="${esc(sec.code)}">${icon('copy', 14)} ${esc(t('reg.copyCode'))}</button>
-              </div>
-            `).join('')}
+              </div>`;
+            }).join('')}
           </div>
         ` : `<div class="card empty-box"><p class="sm muted">В ${esc(t(`reg.plan${activePlan}`))} пока пусто — перейди во вкладку «Конструктор» и добавь нужные потоки!</p></div>`}
       </div>

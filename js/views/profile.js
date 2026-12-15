@@ -6,7 +6,7 @@
 import { CONFIG } from '../config.js';
 import {
   db, isAuthenticated, isAdmin, signOut, updateLocalProfile,
-  createTelegramLinkCode, getPublicAuthorTag, resetLocalUserData,
+  createTelegramLinkCode, getPublicAuthorTag, getLoginHandle, resetLocalUserData,
 } from '../db.js';
 import { getLocalGeminiKey, setLocalGeminiKey } from '../ai.js';
 import {
@@ -79,6 +79,10 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
   const syncMeta = db.personal.syncMeta || {};
   const localGemini = getLocalGeminiKey();
   const publicTag = getPublicAuthorTag();
+  const loginHandle = getLoginHandle();
+  const profileHeading = (db.profile.displayName && db.profile.displayName !== 'Студент')
+    ? db.profile.displayName
+    : (loginHandle || 'Студент');
 
   root.innerHTML = `<div class="view-in stack">
     <div class="row-between" style="flex-wrap:wrap;gap:10px">
@@ -101,16 +105,17 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
       <div class="row-between" style="flex-wrap:wrap;gap:10px">
         <div style="min-width:0;flex:1">
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <strong style="font-size:1.08rem">${esc(db.profile.displayName || 'Студент')}</strong>
-            <span class="badge ${authed ? 'badge-green' : 'badge-amber'}">${authed ? 'Облако активно' : 'Локальный режим'}</span>
+            <strong style="font-size:1.08rem">${esc(profileHeading)}</strong>
+            ${authed && loginHandle ? `<span class="badge badge-soft mono">${esc(t('profile.loginLabel'))}: ${esc(loginHandle)}</span>` : ''}
+            <span class="badge ${authed ? 'badge-green' : 'badge-amber'}">${esc(authed ? t('profile.cloudOn') : t('profile.localMode'))}</span>
             ${isAdmin() ? `<span class="badge badge-crimson">Admin</span>` : ''}
           </div>
           <div class="xs muted" style="margin-top:4px">
-            В чатах, Swap Board и Банке РК ты виден строго как: <strong class="mono">${esc(publicTag)}</strong>
+            ${esc(t('profile.publicLine'))} <strong class="mono">${esc(publicTag)}</strong>
           </div>
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap">
-          <button type="button" class="btn btn-xs btn-ghost" id="pr-reset-local" title="Очистить кэш этого браузера">${icon('trash', 13)} Сбросить кэш</button>
+          <button type="button" class="btn btn-xs btn-ghost" id="pr-reset-local" title="${esc(t('profile.resetCache'))}">${icon('trash', 13)} ${esc(t('profile.resetCache'))}</button>
           ${authed
             ? `<button type="button" class="btn btn-sm btn-soft" id="pr-signout">${icon('logOut', 14)} ${esc(t('profile.signOut'))}</button>`
             : `<button type="button" class="btn btn-sm btn-primary" id="pr-signin">${icon('logIn', 14)} ${esc(t('profile.signIn'))}</button>`
@@ -122,15 +127,15 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
 
       <form class="two-col" id="pr-edit-form" style="margin-top:4px">
         <div class="field">
-          <label>Имя (для отображения «Имя Ф.»)</label>
-          <input class="input" name="displayName" value="${esc(db.profile.displayName || '')}" placeholder="Например: Алихан Касымов">
+          <label>${esc(t('profile.nameInput'))}</label>
+          <input class="input" name="displayName" value="${esc(db.profile.displayName === 'Студент' ? (loginHandle || '') : (db.profile.displayName || ''))}" placeholder="${esc(loginHandle || 'Например: Алихан Касымов')}">
         </div>
         <div class="field">
-          <label>Специальность / Курс</label>
+          <label>${esc(t('profile.majorInput'))}</label>
           <input class="input" name="major" value="${esc(db.profile.major || '')}" placeholder="Бакалавриат · Narxoz">
         </div>
         <div class="field">
-          <label>Подпись в шапке</label>
+          <label>${esc(t('profile.groupInput'))}</label>
           <input class="input" name="groupCode" value="${esc(db.profile.groupCode || '')}" placeholder="Narxoz University">
         </div>
         <div class="field" style="align-self:end;justify-content:flex-end">
@@ -275,7 +280,7 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     await updateLocalProfile({
-      displayName: String(fd.get('displayName') || '').trim() || 'Студент',
+      displayName: String(fd.get('displayName') || '').trim() || getLoginHandle() || 'Студент',
       major: String(fd.get('major') || '').trim() || CONFIG.DEFAULT_MAJOR,
       groupCode: String(fd.get('groupCode') || '').trim() || CONFIG.DEFAULT_GROUP,
     });

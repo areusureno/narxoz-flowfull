@@ -12,7 +12,7 @@ export function esc(s) {
 // Анонимный формат публичного имени: строго «Имя + первая буква фамилии + точка» (например «Алихан К.»)
 export function formatShortPublicName(raw) {
   const clean = String(raw || '').trim();
-  if (!clean || /@/.test(clean) || /^s\d{5,}$/i.test(clean)) return 'Студент N.';
+  if (!clean || /@/.test(clean) || /^[smd]\d{4,}$/i.test(clean)) return 'Студент N.';
   const parts = clean.split(/\s+/).filter(Boolean);
   if (parts.length === 1) return parts[0].slice(0, 18);
   // Если 3 слова в порядке СНГ/DU («Фамилия Имя Отчество»), имя — второе слово, фамилия — первое
