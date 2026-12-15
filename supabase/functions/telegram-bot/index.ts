@@ -163,6 +163,55 @@ function fmtKzt(n: number): string {
   return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
+function shortTaskKey(id: unknown): string {
+  const s = String(id ?? '');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 5000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runInBatches<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += concurrency) {
+    const chunk = items.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(chunk.map((item) => worker(item)));
+    for (const s of settled) {
+      if (s.status === 'fulfilled') results.push(s.value);
+    }
+  }
+  return results;
+}
+
+async function checkTgAiQuota(userId: string): Promise<{ allowed: boolean; limit: number }> {
+  const { sbUrl, sbKey } = getEnv();
+  if (!sbUrl || !sbKey) return { allowed: true, limit: 25 };
+  try {
+    const res = await fetch(`${sbUrl}/rest/v1/rpc/nf4_check_ai_quota`, {
+      method: 'POST',
+      headers: sbHeaders(sbKey),
+      body: JSON.stringify({ p_actor: `usr:${userId}`, p_limit: 25 }),
+    });
+    if (res.ok) {
+      const q = await res.json();
+      return { allowed: Boolean(q?.allowed), limit: Number(q?.limit) || 25 };
+    }
+  } catch {}
+  return { allowed: true, limit: 25 };
+}
+
 function almatyNow(offsetDays = 0) {
   return new Date(Date.now() + ALMATY_OFFSET_MS + offsetDays * 86400000);
 }
@@ -454,9 +503,9 @@ function formatDeadlinesMessage(state: Record<string, unknown>, isPrivate = true
     return `${idx + 1}. <b>${escHtml(tk.title)}</b>\n   ${escHtml(sub)} · ⏰ ${escHtml(dueTxt)}${link}`;
   });
 
-  const doneBtns: InlineBtn[] = list.slice(0, 4).map((_, i) => ({
+  const doneBtns: InlineBtn[] = list.slice(0, 4).map((tk, i) => ({
     text: `✅ #${i + 1}`,
-    callback_data: `nf:done:${i}`,
+    callback_data: `nf:done:${shortTaskKey(tk.id)}`,
   }));
 
   const keyboard: InlineBtn[][] = [
@@ -824,21 +873,21 @@ async function runGradeRadarForUser(row: Record<string, unknown>) {
   const baseUrl = String(row.canvas_base_url || 'https://canvas.narxoz.kz').replace(/\/+$/, '');
   if (!token || !chatId) return 0;
 
-  const coursesRes = await fetch(`${baseUrl}/api/v1/courses?enrollment_state=active&per_page=20`, {
+  const coursesRes = await fetchWithTimeout(`${baseUrl}/api/v1/courses?enrollment_state=active&per_page=20`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-  });
-  if (!coursesRes.ok) return 0;
+  }, 5000).catch(() => null);
+  if (!coursesRes || !coursesRes.ok) return 0;
   const courses = await coursesRes.json().catch(() => []);
   const prevSnap = ((row.canvas_summary as Record<string, unknown> | null)?.radarSnap || {}) as Record<string, { score: number | null; due: string; comment: string }>;
   const nextSnap: Record<string, { score: number | null; due: string; comment: string }> = {};
   const alerts: string[] = [];
 
-  for (const c of Array.isArray(courses) ? courses.slice(0, 8) : []) {
-    if (!c?.id || c.access_restricted_by_date) continue;
-    const asgRes = await fetch(`${baseUrl}/api/v1/courses/${c.id}/assignments?include[]=submission&per_page=40`, {
+  const activeCourses = (Array.isArray(courses) ? courses : []).filter((c) => c?.id && !c.access_restricted_by_date).slice(0, 8);
+  await runInBatches(activeCourses, 4, async (c) => {
+    const asgRes = await fetchWithTimeout(`${baseUrl}/api/v1/courses/${c.id}/assignments?include[]=submission&per_page=40`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    }).catch(() => null);
-    if (!asgRes || !asgRes.ok) continue;
+    }, 5000).catch(() => null);
+    if (!asgRes || !asgRes.ok) return;
     const asgs = await asgRes.json().catch(() => []);
     for (const a of Array.isArray(asgs) ? asgs : []) {
       if (!a?.published) continue;
@@ -858,7 +907,7 @@ async function runGradeRadarForUser(row: Record<string, unknown>) {
         alerts.push(`⏰ <b>Изменился дедлайн!</b> ${escHtml(c.name)} — ${escHtml(a.name)} → <b>${escHtml(due.replace('T', ' '))}</b>`);
       }
     }
-  }
+  });
 
   const prevSummary = (row.canvas_summary || {}) as Record<string, unknown>;
   await sbPatch(`nf2_integrations?user_id=eq.${encodeURIComponent(String(row.user_id))}`, {
@@ -918,7 +967,7 @@ async function runBotAutoSetup() {
   const info = await tgApi('getWebhookInfo');
   return jsonRes({
     ok: Boolean(wh?.ok),
-    version: '4.4',
+    version: '4.5',
     bot: me.result?.username ? `@${me.result.username}` : '',
     webhookUrl,
     commandsSet: Boolean(cmds?.ok),
@@ -943,7 +992,7 @@ Deno.serve(async (req) => {
     const wh = env.botToken ? await tgApi('getWebhookInfo') : null;
     return jsonRes({
       ok: true,
-      version: '4.4',
+      version: '4.5',
       duAutoPingDisabled: true,
       secrets: { TELEGRAM_BOT_TOKEN: Boolean(env.botToken), GEMINI_API_KEY: Boolean(env.geminiKey), MINI_APP_URL: env.miniAppUrl },
       bot: me?.ok ? `@${me.result?.username}` : (me?.description || 'not_configured'),
@@ -969,19 +1018,18 @@ Deno.serve(async (req) => {
     const rows = Array.isArray(linked) ? linked : [];
 
     if (cronMode === 'radar') {
-      let sent = 0;
-      for (const r of rows) sent += await runGradeRadarForUser(r).catch(() => 0);
-      return jsonRes({ ok: true, sent });
+      const counts = await runInBatches(rows, 6, (r) => runGradeRadarForUser(r).catch(() => 0));
+      const sent = counts.reduce((a, b) => a + b, 0);
+      return jsonRes({ ok: true, checked: rows.length, sent });
     }
 
     if (cronMode === 'morning' || cronMode === 'evening') {
-      let sent = 0;
-      for (const r of rows) {
+      const counts = await runInBatches(rows, 8, async (r) => {
         const prefs = getPrefs(r);
-        if (cronMode === 'morning' && !prefs.morning) continue;
-        if (cronMode === 'evening' && !prefs.evening) continue;
+        if (cronMode === 'morning' && !prefs.morning) return 0;
+        if (cronMode === 'evening' && !prefs.evening) return 0;
         const u = await loadUserByChatId(String(r.telegram_chat_id));
-        if (!u) continue;
+        if (!u) return 0;
         const isPrivate = !String(r.telegram_chat_id).startsWith('-');
         const dayPart = formatDayMessage(u.state, cronMode === 'morning' ? 0 : 1).text;
         const hwPart = formatDeadlinesMessage(u.state, isPrivate).text.split('\n\n<i>')[0];
@@ -994,8 +1042,9 @@ Deno.serve(async (req) => {
             [{ text: '🔥 Дедлайны', callback_data: 'nf:hw' }, { text: '🎓 Оценки', callback_data: 'nf:gpa' }, { text: '⚙️', callback_data: 'nf:settings' }],
           ],
         });
-        sent++;
-      }
+        return 1;
+      });
+      const sent = counts.reduce((a, b) => a + b, 0);
       return jsonRes({ ok: true, sent });
     }
   }
@@ -1041,18 +1090,17 @@ Deno.serve(async (req) => {
         const res = formatDeadlinesMessage(user.state, isPrivate);
         await editTg(chatId, messageId, res.text, res.keyboard);
       } else if (data.startsWith('nf:done:')) {
-        const idx = Number(data.split(':')[2]);
+        const keyArg = data.split(':')[2] || '';
         const open = getOpenTasks(user.state);
-        const todayIso = almatyNow().toISOString().slice(0, 10);
-        const hot = open.filter((tk) => tk.submissionState === 'missing' || (tk.due && Math.round((Date.parse(`${tk.due}T00:00:00Z`) - Date.parse(`${todayIso}T00:00:00Z`)) / 86400000) <= 4));
-        const list = (hot.length ? hot : open).slice(0, 6);
-        const target = list[idx];
+        const target = open.find((tk) => shortTaskKey(tk.id) === keyArg);
         if (target?.id) {
           const doneIds = Array.isArray(user.state.doneIds) ? [...(user.state.doneIds as string[])] : [];
           if (!doneIds.includes(String(target.id))) doneIds.push(String(target.id));
           user.state = { ...user.state, doneIds, updatedAt: Date.now() };
           await sbUpsert('nf2_user_state', { user_id: user.userId, state: user.state, updated_at: new Date().toISOString() });
           toast = `✅ Закрыто: ${String(target.title || '').slice(0, 40)}`;
+        } else {
+          toast = 'Уже отмечено ✓';
         }
         const res = formatDeadlinesMessage(user.state, isPrivate);
         await editTg(chatId, messageId, res.text, res.keyboard);
@@ -1269,6 +1317,13 @@ Deno.serve(async (req) => {
       if (!q) {
         await sendTg(chatId, '🤖 Напиши вопрос после <code>/ask</code> или просто отправь сообщение — я отвечу с учётом твоих курсов и дедлайнов!', {
           keyboard: [[{ text: '🏠 Меню', callback_data: 'nf:menu' }]],
+        });
+        return new Response('ok', { status: 200 });
+      }
+      const quota = await checkTgAiQuota(user.userId);
+      if (!quota.allowed) {
+        await sendTg(chatId, `⏳ Дневной лимит общего AI (${quota.limit}/день) исчерпан — вставь бесплатный ключ Google AI Studio в <b>Narxoz Flow → Профиль</b> для безлимита!`, {
+          keyboard: [[appBtn('🔑 Открыть Профиль', isPrivate, '#profile'), { text: '🏠 Меню', callback_data: 'nf:menu' }]],
         });
         return new Response('ok', { status: 200 });
       }

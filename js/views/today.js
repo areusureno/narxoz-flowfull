@@ -10,7 +10,7 @@ import {
   db, getSchedule, getAllTasks, isTaskDone, toggleTaskDone,
   computeSemesterGPA, upsertPersonalLesson, deletePersonalLesson,
   getFreshAccessToken, isAuthenticated, isAdmin, matchSubjectByName, addManualCourse,
-  getOrCreateCalendarToken,
+  getOrCreateCalendarToken, computeAcademicCalendar,
 } from '../db.js';
 import { getCourses, getCourseById, getCourseMetrics } from '../courses.js';
 import { isCanvasConnected, refreshCanvasSync, openCanvasConnectSheet, formatRelativeSync } from '../connectors/canvas.js';
@@ -24,7 +24,7 @@ import {
   renderRingSVG, renderHintBox,
 } from '../ui.js';
 import { openGradesDrawer, updateTopGradesBadge } from '../widgets/grades-drawer.js';
-import { haptic } from '../telegram.js';
+import { isTelegram, openExternalLink, haptic } from '../telegram.js';
 
 const LS_VOTER = 'nf4_poll_voter_id';
 const LS_POLL_CACHE = 'nf4_poll_cache_v1';
@@ -208,21 +208,28 @@ export function openLockScreenExportSheet() {
           ? `${window.location.origin}/api/cal?token=${encodeURIComponent(tok)}`
           : `https://narxoz-flow.vercel.app/api/cal?token=${encodeURIComponent(tok)}`;
         const webcalUrl = httpsUrl.replace(/^https?:\/\//i, 'webcal://');
+        const inTg = isTelegram();
 
         const statusEl = hostBox.querySelector('#wc-status');
         if (statusEl) {
           statusEl.outerHTML = `
             <div class="stack-xs" id="wc-status">
-              <a class="btn btn-primary btn-full" href="${esc(webcalUrl)}">
-                🍏 Подписаться в Apple Calendar (iPhone / Mac)
-              </a>
+              ${inTg
+                ? `<button type="button" class="btn btn-primary btn-full" id="wc-open-ext">🍏 Открыть подписку в Safari (iPhone / Mac)</button>`
+                : `<a class="btn btn-primary btn-full" href="${esc(webcalUrl)}">🍏 Подписаться в Apple Calendar (iPhone / Mac)</a>`}
               <div class="row" style="gap:6px">
                 <button type="button" class="btn btn-xs btn-soft" id="wc-copy" style="flex:1">${icon('copy', 13)} Копировать URL (Google Calendar)</button>
                 <button type="button" class="btn btn-xs btn-ghost" id="wc-rotate" title="Перевыпустить секретную ссылку">${icon('rotate', 13)}</button>
               </div>
               <input class="input mono xs" readonly value="${esc(httpsUrl)}" style="height:34px;font-size:.72rem;opacity:.85" onclick="this.select()">
+              ${inTg ? `<p class="xs muted">Внутри Telegram на iPhone схема <code>webcal://</code> блокируется iOS — кнопка выше откроет ссылку в системном Safari или скопируй URL в Настройки → Календарь.</p>` : ''}
             </div>
           `;
+          hostBox.querySelector('#wc-open-ext')?.addEventListener('click', async () => {
+            try { await navigator.clipboard.writeText(httpsUrl); } catch {}
+            openExternalLink(httpsUrl);
+            showToast('Открываем в Safari (ссылка также скопирована)!', 'success');
+          });
           hostBox.querySelector('#wc-copy')?.addEventListener('click', async () => {
             try {
               await navigator.clipboard.writeText(httpsUrl);
@@ -328,7 +335,7 @@ function buildLiveCardHtml(st) {
         ${st.kind === 'live' ? '<i class="live-dot"></i>' : icon('check', 13)}
         <span>${esc(st.pill)}</span>
       </span>
-      <span class="mono xs" style="opacity:.82">Narxoz 4.4</span>
+      <span class="mono xs" style="opacity:.82">Narxoz 4.5</span>
     </div>
     <h2 style="margin-top:12px;font-size:1.38rem;line-height:1.18">${esc(st.title)}</h2>
     <p class="sm" style="margin-top:5px;opacity:.88">${esc(st.sub)}</p>
@@ -524,11 +531,17 @@ export function renderToday(root) {
         ? t('burnout.peakMid', { day: burnout.peak.label })
         : t('burnout.peakCalm');
 
+    const cal = computeAcademicCalendar();
+    const curLang = getLang();
+    const dynamicSemester = curLang === 'kz' ? cal.semesterKz : curLang === 'en' ? cal.semesterEn : cal.semester;
+    const semesterLabel = (syncMeta.semester && !/^Осень 2026-2027$/i.test(syncMeta.semester)) ? syncMeta.semester : dynamicSemester;
+    const weekLabel = cal.weekNumber;
+
     root.innerHTML = `<div class="view-in stack">
       <!-- Шапка недели -->
       <div class="row-between" style="flex-wrap:wrap;gap:8px">
         <div>
-          <div class="eyebrow">${esc(t('today.week'))} ${esc(syncMeta.weekNumber || 15)} · ${esc(syncMeta.semester || '2026-2027')}</div>
+          <div class="eyebrow">${esc(t('today.week'))} ${esc(weekLabel)} · ${esc(semesterLabel)}</div>
           <h1 style="margin-top:2px">${esc(db.profile.major && db.profile.major !== 'Бакалавриат · Narxoz' ? db.profile.major : t('today.defaultMajor'))}</h1>
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap">

@@ -1,7 +1,8 @@
 // Vercel Serverless Function: /api/du-status — Live DU Up-Detector (быстрый пинг du.narxoz.kz с замером мс)
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  // Edge CDN кэш 12с: 200 студентов на #reg получают 1 общий ответ и не сжигают квоту Vercel!
+  res.setHeader('Cache-Control', 'public, s-maxage=12, stale-while-revalidate=24');
   if (req.method === 'OPTIONS') return res.status(200).json({ ok: true });
 
   const started = Date.now();

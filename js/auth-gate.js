@@ -7,6 +7,8 @@ import {
   db, signInWithEmail, signUpWithEmail, resetPasswordEmail,
   enterGuestMode, normalizeLoginToEmail, isCloudConfigured,
 } from './db.js';
+import { CONFIG } from './config.js';
+import { t, getLang, cycleLang } from './i18n.js';
 import { icon } from './icons.js';
 import { esc, showToast } from './ui.js';
 import { haptic } from './telegram.js';
@@ -37,10 +39,11 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
             <span class="brand-logo">NF</span>
             <div class="brand-text">
               <span class="brand-title">Narxoz Flow</span>
-              <span class="brand-sub">Student OS · 4.2</span>
+              <span class="brand-sub">Student OS · ${esc(CONFIG.APP_VERSION)}</span>
             </div>
           </div>
           <div class="row" style="gap:7px">
+            <button type="button" class="pill-btn mono" id="ag-lang" aria-label="Язык">${esc(getLang().toUpperCase())}</button>
             <button type="button" class="pill-btn" id="ag-theme" title="Переключить стиль Spatial / Obsidian">
               ${icon(isDark ? 'sun' : 'moon', 15)}
               <span style="margin-left:5px">${isDark ? 'Obsidian' : 'Spatial'}</span>
@@ -51,18 +54,16 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
 
         <div class="auth-gate-grid">
           <section class="auth-showcase">
-            <span class="auth-eyebrow">${icon('sparkles', 13)} Narxoz University · для всех факультетов</span>
-            <h1 class="auth-hero-title">Один экран вместо <span>DU и Canvas</span></h1>
-            <p class="auth-hero-sub">
-              Собери свои реальные курсы, универсальный расчёт оценок и GPA, дедлайны Canvas, Конструктор Регистрации (План А/Б/В), чаты потоков, Банк РК и AI-агента в одном быстром приложении.
-            </p>
+            <span class="auth-eyebrow">${icon('sparkles', 13)} ${esc(t('auth.eyebrow'))}</span>
+            <h1 class="auth-hero-title">${t('auth.title')}</h1>
+            <p class="auth-hero-sub">${esc(t('auth.sub'))}</p>
 
             <div class="auth-features">
               <div class="auth-feat">
                 <span class="auth-feat-ic" style="--fc:var(--crimson)">${icon('award', 18)}</span>
                 <div>
                   <strong>Универсальные оценки & GPA</strong>
-                  <p class="xs muted">ВСК-1 из DU + ВСК-2 из Canvas + Спасатель стипендии для любой специальности</p>
+                  <p class="xs muted">ВСК-1 из DU + ВСК-2 из Canvas + Спасатель стипендии и Retake (₸)</p>
                 </div>
               </div>
               <div class="auth-feat">
@@ -84,27 +85,27 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
 
           <section class="auth-card">
             <div class="seg two" role="tablist">
-              <button type="button" class="${gateMode === 'login' ? 'active' : ''}" data-ag-mode="login">Вход</button>
-              <button type="button" class="${gateMode === 'signup' ? 'active' : ''}" data-ag-mode="signup">Регистрация</button>
+              <button type="button" class="${gateMode === 'login' ? 'active' : ''}" data-ag-mode="login">${esc(t('auth.loginTab'))}</button>
+              <button type="button" class="${gateMode === 'signup' ? 'active' : ''}" data-ag-mode="signup">${esc(t('auth.signupTab'))}</button>
             </div>
 
             <form id="ag-form" class="stack-sm" style="margin-top:14px">
               ${gateMode === 'signup' ? `
                 <div class="field">
-                  <label for="ag-name">Имя и фамилия (публично видно только «Имя Ф.»)</label>
+                  <label for="ag-name">${esc(t('auth.nameLbl'))}</label>
                   <input class="input" id="ag-name" placeholder="Например: Алихан Касымов" value="${esc(db.profile.displayName === 'Студент' ? '' : db.profile.displayName)}" autocomplete="name">
                 </div>` : ''}
 
               <div class="field">
-                <label for="ag-login">Эска студента или Email</label>
+                <label for="ag-login">${esc(t('auth.loginLbl'))}</label>
                 <input class="input" id="ag-login" placeholder="Например: s00000000 или email" autocomplete="username" required>
                 <span class="xs muted mono" id="ag-login-hint" hidden></span>
               </div>
 
               <div class="field">
                 <div class="row-between">
-                  <label for="ag-pass">Пароль</label>
-                  ${gateMode === 'login' && isCloudConfigured() ? `<button type="button" class="xs" id="ag-forgot" style="color:var(--crimson-strong);font-weight:750">Забыли пароль?</button>` : ''}
+                  <label for="ag-pass">${esc(t('auth.passLbl'))}</label>
+                  ${gateMode === 'login' && isCloudConfigured() ? `<button type="button" class="xs" id="ag-forgot" style="color:var(--crimson-strong);font-weight:750">${esc(t('auth.forgot'))}</button>` : ''}
                 </div>
                 <div class="pass-wrap">
                   <input class="input" type="${showPass ? 'text' : 'password'}" id="ag-pass"
@@ -120,24 +121,28 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
               <p id="ag-err" class="xs auth-err" hidden></p>
 
               <button type="submit" class="btn btn-primary btn-full" id="ag-submit" style="margin-top:4px">
-                ${icon('logIn', 16)} ${gateMode === 'login' ? 'Войти и синхронизировать' : 'Создать аккаунт и войти'}
+                ${icon('logIn', 16)} ${esc(gateMode === 'login' ? t('auth.submitLogin') : t('auth.submitSignup'))}
               </button>
             </form>
 
             <div class="auth-trust">
               <span style="color:var(--green);flex:none;margin-top:1px">${icon('lock', 15)}</span>
-              <span class="xs muted">
-                Это твой отдельный облачный аккаунт <strong>Narxoz Flow</strong> — придумай любой пароль (пароль от Microsoft / DU вводить не нужно). Canvas и DU подключаются безопасно внутри.
-              </span>
+              <span class="xs muted">${esc(t('auth.trust'))}</span>
             </div>
 
             <button type="button" class="btn btn-ghost btn-full" id="ag-guest" style="margin-top:6px">
-              Посмотреть без аккаунта →
+              ${esc(t('auth.guest'))}
             </button>
           </section>
         </div>
       </div>
     `;
+
+    host.querySelector('#ag-lang')?.addEventListener('click', () => {
+      haptic('light');
+      cycleLang();
+      draw();
+    });
 
     host.querySelector('#ag-theme')?.addEventListener('click', () => {
       haptic('light');
@@ -199,7 +204,7 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
       }
       const res = await resetPasswordEmail(login);
       if (res.error) showToast(res.error, 'error');
-      else showToast(`Ссылка для сброса пароля отправлена на ${res.email}`, 'success');
+      else showToast(t('auth.forgotSent', { email: res.email }), 'success');
     });
 
     host.querySelector('#ag-form')?.addEventListener('submit', async (e) => {
@@ -256,7 +261,7 @@ export function openAuthGate({ allowClose = false, onSuccess, onGuest, onToggleT
       }
 
       haptic('success');
-      showToast('Добро пожаловать в Narxoz Flow 4.1!', 'success');
+      showToast(`Добро пожаловать в Narxoz Flow ${CONFIG.APP_VERSION}!`, 'success');
       closeAuthGate();
       onSuccess?.();
     });

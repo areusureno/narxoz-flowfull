@@ -2,7 +2,7 @@
 // Никаких паролей, токенов или личных маркеров разработчика!
 export const CONFIG = {
   APP_NAME: 'Narxoz Flow',
-  APP_VERSION: '4.4',
+  APP_VERSION: '4.5',
   UNIVERSITY: 'Narxoz University',
   DEFAULT_GROUP: 'Narxoz University',
   DEFAULT_MAJOR: 'Бакалавриат · Narxoz',

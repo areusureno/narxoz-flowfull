@@ -146,14 +146,19 @@ async function callGemini({ mode, text, imageFile, subjectName }) {
     return generateWithFallback(localKey, parts);
   }
 
-  // 2) Иначе пробуем общий серверный Supabase Edge Function (ключ защищён на сервере!)
+  // 2) Иначе пробуем общий серверный Supabase Edge Function (ключ защищён на сервере + дневной лимит 25/день на аккаунт!)
   if (CONFIG.AI_EDGE_URL) {
+    let userJwt = '';
+    try {
+      const rawSess = JSON.parse(localStorage.getItem('nf2_auth_session') || 'null');
+      if (rawSess?.access_token) userJwt = String(rawSess.access_token);
+    } catch {}
     const res = await fetch(CONFIG.AI_EDGE_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         apikey: CONFIG.SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}`,
+        Authorization: `Bearer ${userJwt || CONFIG.SUPABASE_ANON_KEY}`,
       },
       body: JSON.stringify({ mode, text, imageBase64, imageMime, subjectName, lang }),
     });

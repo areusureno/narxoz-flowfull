@@ -5,7 +5,8 @@
 //   3) Импорт JSON из буфера обмена
 // Склеивает ВСК-1 (30% из DU) + ВСК-2 (30% из Canvas) + Посещаемость п/нб + Расписание + Экзамены!
 import {
-  db, commitPersonalState, getSubjectGrade, replacePersonalSchedule, updateLocalProfile,
+  db, commitPersonalState, getSubjectGrade, replacePersonalSchedule,
+  appendPersonalSchedule, adoptMatchingManualCourses, computeAcademicCalendar, updateLocalProfile,
 } from '../db.js';
 import { matchCourseByCodeOrName } from '../courses.js';
 import { formatRelativeSync } from './canvas.js';
@@ -140,12 +141,11 @@ export function applyDuSyncPayload(payload, { syncSchedule = true } = {}) {
     }
   }
 
-  // 2. Потоки / курсы из DU (сохраняем canvasId, дописываем duStreamId и преподавателя)
+  // 2. Потоки / курсы из DU (сохраняем canvasId, дописываем duStreamId и склеиваем ручные дубли!)
   if (Array.isArray(payload.courses) && payload.courses.length) {
-    const existingCustom = Array.isArray(db.personal.customCourses) ? [...db.personal.customCourses] : [];
+    let existingCustom = Array.isArray(db.personal.customCourses) ? [...db.personal.customCourses] : [];
     for (const c of payload.courses) {
       const internalId = resolveCourseId(c);
-      const idx = existingCustom.findIndex((x) => x.id === internalId || (c.streamId && x.duStreamId === c.streamId));
       const entry = {
         id: internalId,
         duStreamId: c.streamId || '',
@@ -155,6 +155,8 @@ export function applyDuSyncPayload(payload, { syncSchedule = true } = {}) {
         teacherName: c.teacherName || '',
         credits: Number(c.credits) || 5,
       };
+      existingCustom = adoptMatchingManualCourses(existingCustom, entry);
+      const idx = existingCustom.findIndex((x) => x.id === internalId || (c.streamId && x.duStreamId === c.streamId));
       if (idx >= 0) existingCustom[idx] = { ...existingCustom[idx], ...entry };
       else existingCustom.push(entry);
       coursesCount++;
@@ -277,7 +279,7 @@ export function applyDuSyncPayload(payload, { syncSchedule = true } = {}) {
       scheduleCount,
       notificationsCount: (db.personal.duNotifications || []).length,
     },
-    weekNumber: Number(payload.weekNumber) || db.personal.syncMeta?.weekNumber || 15,
+    weekNumber: Number(payload.weekNumber) || computeAcademicCalendar().weekNumber,
   };
 
   commitPersonalState();
@@ -325,6 +327,7 @@ export function openDuConnectSheet(onSynced) {
   const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '') || window.innerWidth < 768;
   let tab = isMobile ? 'ai' : 'safari'; // 'safari' | 'ai' | 'json' | 'chrome'
   let aiScanKind = 'schedule'; // 'schedule' | 'grades'
+  let aiSchedMode = Array.isArray(db.personal.customSchedule) && db.personal.customSchedule.length ? 'append' : 'replace';
 
   const draw = () => {
     const connected = isDuConnected();
@@ -403,9 +406,15 @@ export function openDuConnectSheet(onSynced) {
             </div>
             <p class="xs muted">
               ${aiScanKind === 'schedule'
-                ? 'Удобно с iPhone / Android: сделай скриншот своего <strong>Расписания</strong> в du.narxoz.kz — Gemini сам распознает все пары, время, аудитории и создаст курсы!'
+                ? 'Удобно с iPhone / Android: сделай скриншот своего <strong>Расписания</strong> в du.narxoz.kz — если расписание на 2 экрана, сначала загрузи 1-й скрин, а затем 2-й в режиме «Добавить»!'
                 : 'Удобно с iPhone / Android: сделай скриншот экрана <strong>«Оценки (студент)»</strong> в du.narxoz.kz — Gemini сам вытащит ВСК-1 и ВСК-2 по каждому курсу!'}
             </p>
+            ${aiScanKind === 'schedule' && Array.isArray(db.personal.customSchedule) && db.personal.customSchedule.length ? `
+              <div class="row" style="gap:6px;flex-wrap:wrap">
+                <button type="button" class="chip${aiSchedMode === 'append' ? ' active' : ''}" data-aisched="append" style="min-height:30px;font-size:.74rem">➕ Добавить к текущим (${db.personal.customSchedule.length})</button>
+                <button type="button" class="chip${aiSchedMode === 'replace' ? ' active' : ''}" data-aisched="replace" style="min-height:30px;font-size:.74rem">♻️ Заменить всё расписание</button>
+              </div>
+            ` : ''}
             <div class="field">
               <label for="du-ai-file">Скриншот из du.narxoz.kz (PNG / JPG)</label>
               <input class="input" type="file" id="du-ai-file" accept="image/*" required>
@@ -430,6 +439,9 @@ export function openDuConnectSheet(onSynced) {
       );
       sh.querySelectorAll('[data-aiscan]').forEach((b) =>
         b.addEventListener('click', () => { haptic('selection'); aiScanKind = b.dataset.aiscan; draw(); })
+      );
+      sh.querySelectorAll('[data-aisched]').forEach((b) =>
+        b.addEventListener('click', () => { haptic('selection'); aiSchedMode = b.dataset.aisched; draw(); })
       );
 
       sh.querySelector('#du-bm-drag')?.addEventListener('click', (e) => {
@@ -466,17 +478,26 @@ export function openDuConnectSheet(onSynced) {
           if (aiScanKind === 'schedule') {
             const lessons = await parseScheduleScreenshotAI(file);
             if (!Array.isArray(lessons) || !lessons.length) throw new Error('Не удалось найти пары на скриншоте — сделай более чёткий кадр расписания');
-            replacePersonalSchedule(lessons);
+            let toastMsg = '';
+            let totalCount = lessons.length;
+            if (aiSchedMode === 'append' && Array.isArray(db.personal.customSchedule) && db.personal.customSchedule.length) {
+              const res = appendPersonalSchedule(lessons);
+              totalCount = res.total;
+              toastMsg = `Добавлено пар: +${res.added} (всего в расписании: ${res.total})!`;
+            } else {
+              replacePersonalSchedule(lessons);
+              toastMsg = `Распознано и сохранено пар: ${lessons.length}!`;
+            }
             db.personal.syncMeta = {
               ...(db.personal.syncMeta || {}),
               duConnected: true,
               duLastSync: Date.now(),
-              duSummary: { ...(db.personal.syncMeta?.duSummary || {}), scheduleCount: lessons.length },
+              duSummary: { ...(db.personal.syncMeta?.duSummary || {}), scheduleCount: totalCount },
             };
             commitPersonalState();
             closeSheet();
             celebrateConfetti();
-            showToast(`Распознано и сохранено пар: ${lessons.length}!`, 'success');
+            showToast(toastMsg, 'success');
             onSynced?.();
           } else {
             const parsed = await parseDuGradesScreenshotAI(file);

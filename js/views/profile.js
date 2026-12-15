@@ -207,21 +207,21 @@ export function renderProfile(root, { onAuthChange, onOpenAuthGate, onToggleThem
     <!-- Реферальная программа (Пригласи одногруппников -> Early Adopter) -->
     <section class="card stack-sm" id="pr-ref-card">
       <div class="row-between" style="flex-wrap:wrap;gap:6px">
-        <h3>🤝 Пригласи одногруппников</h3>
+        <h3>${esc(t('ref.title'))}</h3>
         ${(db.profile.refCount || 0) >= 3
           ? `<span class="badge badge-green">🏅 Campus Ambassador</span>`
-          : `<span class="badge badge-soft mono">Приглашено: ${Number(db.profile.refCount) || 0} / 3</span>`}
+          : `<span class="badge badge-soft mono">${esc(t('ref.invited', { n: Number(db.profile.refCount) || 0 }))}</span>`}
       </div>
       ${authed && db.profile.refCode ? `
-        <p class="xs muted">Поделись личной ссылкой в чате группы — когда по ней зайдут 3 одногруппника, откроется значок <strong>🏅 Early Adopter · Ambassador</strong>!</p>
+        <p class="xs muted">${esc(t('ref.sub'))}</p>
         <div class="founder-bar"><i style="width:${Math.min(100, Math.round(((Number(db.profile.refCount) || 0) / 3) * 100))}%;background:var(--crimson)"></i></div>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:2px">
           <input class="input mono xs" id="pr-ref-url" readonly value="https://narxoz-flow.vercel.app/?ref=${esc(db.profile.refCode)}" style="flex:1;min-width:190px;height:38px" onclick="this.select()">
-          <button type="button" class="btn btn-xs btn-primary" id="pr-ref-copy">${icon('copy', 13)} Копировать</button>
-          <a class="btn btn-xs btn-soft" href="https://t.me/share/url?url=${encodeURIComponent(`https://narxoz-flow.vercel.app/?ref=${db.profile.refCode}`)}&text=${encodeURIComponent('Залетай в Narxoz Flow — живые оценки Canvas + DU, расписание, Банк РК и AI-агент в одном приложении!')}" target="_blank" rel="noopener">✈️ В Telegram</a>
+          <button type="button" class="btn btn-xs btn-primary" id="pr-ref-copy">${icon('copy', 13)} ${esc(t('ref.copy'))}</button>
+          <a class="btn btn-xs btn-soft" href="https://t.me/share/url?url=${encodeURIComponent(`https://narxoz-flow.vercel.app/?ref=${db.profile.refCode}`)}&text=${encodeURIComponent('Залетай в Narxoz Flow — живые оценки Canvas + DU, расписание, Банк РК и AI-агент в одном приложении!')}" target="_blank" rel="noopener">${esc(t('ref.shareTg'))}</a>
         </div>
       ` : `
-        <p class="xs muted">Войди в аккаунт Narxoz Flow, чтобы получить личную реферальную ссылку и значок <strong>🏅 Early Adopter</strong>.</p>
+        <p class="xs muted">${esc(t('ref.guest'))}</p>
       `}
     </section>
 

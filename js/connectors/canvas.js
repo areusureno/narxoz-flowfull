@@ -6,7 +6,7 @@
 import { CONFIG } from '../config.js';
 import {
   db, isAuthenticated, getFreshAccessToken, commitPersonalState,
-  getSubjectGrade, importManyTasks,
+  getSubjectGrade, importManyTasks, adoptMatchingManualCourses, computeAcademicCalendar,
 } from '../db.js';
 import { matchCourseByCodeOrName } from '../courses.js';
 import { parseCanvasICS } from '../ics.js';
@@ -99,8 +99,9 @@ async function callCanvasEdge(payload) {
 function mergeCanvasApiResponse(data) {
   const courseIdMap = new Map(); // canvasCourseId -> internal Narxoz Flow courseId
 
-  // 1. Курсы (подхватываем 5 встроенных по коду + добавляем любые новые динамические курсы)
-  const existingCustom = Array.isArray(db.personal.customCourses) ? [...db.personal.customCourses] : [];
+  // 1. Курсы (подхватываем 5 встроенных по коду + добавляем любые новые динамические курсы + склеиваем ручные дубли!)
+  const cal = computeAcademicCalendar();
+  let existingCustom = Array.isArray(db.personal.customCourses) ? [...db.personal.customCourses] : [];
   for (const c of Array.isArray(data.courses) ? data.courses : []) {
     const matchedId = matchCourseByCodeOrName(`${c.code || ''} ${c.name || ''}`);
     const normCode = String(c.code || '').replace(/^20\d{4}:/, '').trim();
@@ -116,16 +117,17 @@ function mergeCanvasApiResponse(data) {
     const internalId = isKnownBuiltin ? matchedId : `cv-course-${c.canvasId}`;
     courseIdMap.set(String(c.canvasId), internalId);
 
-    const idx = existingCustom.findIndex((x) => x.id === internalId || String(x.canvasId) === String(c.canvasId));
     const entry = {
       id: internalId,
       canvasId: String(c.canvasId),
       code: normCode || c.code || '',
       name: c.name,
       short: c.name.length > 18 ? `${c.name.slice(0, 16)}…` : c.name,
-      term: c.term || 'Осень 2026-2027',
+      term: c.term || cal.semester,
       teacherName: c.teacherName || '',
     };
+    existingCustom = adoptMatchingManualCourses(existingCustom, entry);
+    const idx = existingCustom.findIndex((x) => x.id === internalId || String(x.canvasId) === String(c.canvasId));
     if (idx >= 0) existingCustom[idx] = { ...existingCustom[idx], ...entry };
     else existingCustom.push(entry);
   }
@@ -398,16 +400,20 @@ export function openCanvasConnectSheet(onSynced) {
         ${mode === 'api' ? `
           <div class="card-subtle stack-sm">
             <div class="between">
-              <strong class="small">Как получить токен за 20 секунд:</strong>
+              <strong class="small">4 тапа на iPhone / Mac (20 сек):</strong>
               <a href="${CONFIG.CANVAS_DEFAULT_URL}/profile/settings" target="_blank" rel="noopener noreferrer" class="xs" style="color:var(--crimson-strong);font-weight:800">
-                Открыть Canvas ↗
+                Открыть Настройки Canvas ↗
               </a>
             </div>
-            <p class="xs muted" style="line-height:1.5">
-              1. В <strong>canvas.narxoz.kz</strong> открой <strong>Аккаунт → Настройки</strong>.<br>
-              2. Прокрути вниз до <strong>Утверждённые интеграции</strong> → нажми <strong>+ Новый маркер доступа</strong>.<br>
-              3. Укажи цель <code>Narxoz Flow</code> → <strong>Создать маркер</strong> и вставь его сюда.
+            <p class="xs muted" style="line-height:1.55">
+              1. Нажми <strong>«Открыть Настройки Canvas ↗»</strong> (войди если попросит).<br>
+              2. Пролистай вниз до <strong>«Утверждённые интеграции»</strong>.<br>
+              3. Нажми синюю кнопку <strong>«+ Новый маркер доступа»</strong> → Цель: <code>Narxoz Flow</code> → <strong>Создать</strong>.<br>
+              4. Скопируй длинный код и вставь в поле ниже!
             </p>
+            <button type="button" class="btn btn-xs btn-soft" data-cvtab="ics" style="align-self:flex-start">
+              Нет кнопки маркера? Подключить через .ics календарь →
+            </button>
           </div>
 
           <form id="cv-api-form" class="stack-sm">

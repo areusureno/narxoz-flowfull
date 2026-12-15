@@ -100,6 +100,19 @@ export async function tryTelegramWebAppAuth() {
   }
 }
 
+export function openExternalLink(url) {
+  const clean = String(url || '').trim();
+  if (!clean) return;
+  const w = tg();
+  if (w && isTelegram() && typeof w.openLink === 'function') {
+    try {
+      w.openLink(clean);
+      return;
+    } catch {}
+  }
+  window.open(clean, '_blank', 'noopener');
+}
+
 export function haptic(type = 'light') {
   const hf = tg()?.HapticFeedback;
   if (hf) {

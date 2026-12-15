@@ -15,6 +15,65 @@ const CORS = {
 
 const PREFERRED_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 
+async function resolveActorAndCheckQuota(req: Request): Promise<{ allowed: boolean; isGuest: boolean; used: number; limit: number }> {
+  const sbUrl = (Deno.env.get('SUPABASE_URL') || 'https://pcaroixxpeefkzkxzlci.supabase.co').replace(/\/+$/, '');
+  const sbKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
+  const anonKey = (Deno.env.get('SUPABASE_ANON_KEY') || '').trim();
+  if (!sbKey) return { allowed: true, isGuest: false, used: 0, limit: 25 };
+
+  const auth = String(req.headers.get('authorization') || '').trim();
+  const token = auth.replace(/^Bearer\s+/i, '').trim();
+  let actorKey = '';
+  let isGuest = true;
+
+  // Проверяем реальный JWT пользователя (исключаем публичный anon key)
+  if (token && token.length > 40 && token !== anonKey) {
+    try {
+      const uRes = await fetch(`${sbUrl}/auth/v1/user`, {
+        headers: { apikey: sbKey, Authorization: `Bearer ${token}` },
+      });
+      if (uRes.ok) {
+        const u = await uRes.json();
+        if (u?.id) {
+          actorKey = `usr:${u.id}`;
+          isGuest = false;
+        }
+      }
+    } catch {}
+  }
+
+  if (!actorKey) {
+    const rawIp = String(
+      req.headers.get('cf-connecting-ip')
+      || req.headers.get('x-forwarded-for')?.split(',')[0]
+      || req.headers.get('x-real-ip')
+      || 'anon'
+    ).trim();
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`nf4:${rawIp}`));
+    const ipHash = Array.from(new Uint8Array(digest)).slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+    actorKey = `guest:${ipHash}`;
+  }
+
+  const limit = isGuest ? 5 : 25;
+  try {
+    const qRes = await fetch(`${sbUrl}/rest/v1/rpc/nf4_check_ai_quota`, {
+      method: 'POST',
+      headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_actor: actorKey, p_limit: limit }),
+    });
+    if (qRes.ok) {
+      const q = await qRes.json();
+      return {
+        allowed: Boolean(q?.allowed),
+        isGuest,
+        used: Number(q?.used) || 0,
+        limit: Number(q?.limit) || limit,
+      };
+    }
+  } catch {}
+  return { allowed: true, isGuest, used: 0, limit };
+}
+
 async function discoverFlashModel(apiKey: string): Promise<string | null> {
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
@@ -38,6 +97,18 @@ Deno.serve(async (req) => {
     const apiKey = Deno.env.get('GEMINI_API_KEY');
     if (!apiKey) {
       return json({ error: 'GEMINI_API_KEY не задан в Supabase Secrets' }, 500);
+    }
+
+    // Защита общей квоты Gemini: 25 запросов/день на аккаунт, 5/день для гостя (личный ключ в Профиле — безлимит!)
+    const quota = await resolveActorAndCheckQuota(req);
+    if (!quota.allowed) {
+      return json({
+        error: quota.isGuest
+          ? `Дневной лимит гостевого AI (${quota.limit}/день) исчерпан — войди в аккаунт (25/день) или добавь свой бесплатный ключ Google AI Studio в Профиле!`
+          : `Дневной лимит общего AI (${quota.limit}/день) исчерпан — вставь свой бесплатный ключ Google AI Studio в Профиль → Ключи ускорения для безлимита!`,
+        code: 'QUOTA_EXCEEDED',
+        quota,
+      }, 429);
     }
 
     const { mode = 'study', text = '', imageBase64 = '', imageMime = 'image/jpeg', subjectName = '', lang = 'ru' } = await req.json();

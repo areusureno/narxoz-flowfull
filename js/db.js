@@ -106,7 +106,56 @@ export const db = {
   personal: createDefaultPersonal(),
 };
 
+// Динамический академический календарь Narxoz University (Алматы UTC+5) — без хардкода семестра и недели!
+export function computeAcademicCalendar(nowDate = new Date()) {
+  const alm = new Date(nowDate.getTime() + 5 * 3600000);
+  const y = alm.getUTCFullYear();
+  const m = alm.getUTCMonth(); // 0..11
+  const d = alm.getUTCDate();
+  const msDay = 86400000;
+  const nowUtcDay = Date.UTC(y, m, d);
+
+  if (m >= 8) {
+    // Осень: старт 1 сентября, 15 недель
+    const start = Date.UTC(y, 8, 1);
+    const week = Math.max(1, Math.min(15, Math.floor((nowUtcDay - start) / (7 * msDay)) + 1));
+    return {
+      season: 'fall',
+      yearLabel: `${y}-${y + 1}`,
+      semester: `Осень ${y}-${y + 1}`,
+      semesterKz: `Күз ${y}-${y + 1}`,
+      semesterEn: `Fall ${y}-${y + 1}`,
+      weekNumber: week,
+    };
+  }
+  if (m <= 4) {
+    // Весна: старт ~19 января, 15 недель
+    const start = Date.UTC(y, 0, 19);
+    const week = Math.max(1, Math.min(15, Math.floor(Math.max(0, nowUtcDay - start) / (7 * msDay)) + 1));
+    return {
+      season: 'spring',
+      yearLabel: `${y - 1}-${y}`,
+      semester: `Весна ${y - 1}-${y}`,
+      semesterKz: `Көктем ${y - 1}-${y}`,
+      semesterEn: `Spring ${y - 1}-${y}`,
+      weekNumber: week,
+    };
+  }
+  // Лето: июнь–август
+  const start = Date.UTC(y, 5, 1);
+  const week = Math.max(1, Math.min(8, Math.floor((nowUtcDay - start) / (7 * msDay)) + 1));
+  return {
+    season: 'summer',
+    yearLabel: `${y - 1}-${y}`,
+    semester: `Лето ${y - 1}-${y}`,
+    semesterKz: `Жаз ${y - 1}-${y}`,
+    semesterEn: `Summer ${y - 1}-${y}`,
+    weekNumber: week,
+  };
+}
+
 function createDefaultPersonal() {
+  const cal = computeAcademicCalendar();
   // Полностью чистый старт (без фейковых курсов и оценок — всё заполняется после синка Canvas / DU или ручного добавления!)
   return {
     tasks: [],
@@ -143,8 +192,8 @@ function createDefaultPersonal() {
       duConnected: false,
       duLastSync: 0,
       duSummary: null,
-      weekNumber: 15,
-      semester: 'Осень 2026-2027',
+      weekNumber: cal.weekNumber,
+      semester: cal.semester,
     },
     updatedAt: 0,
   };
@@ -422,13 +471,76 @@ async function syncAuthenticatedUser() {
       claimPendingReferral().catch(() => {});
     }
     const st = Array.isArray(states) ? states[0] : null;
-    if (st?.state && (st.state.updatedAt || 0) > (db.personal.updatedAt || 0)) {
-      db.personal = mergePersonal(createDefaultPersonal(), st.state);
+    if (st?.state) {
+      const merged = mergeCloudAndLocalPersonal(db.personal, st.state);
+      const localWasAhead = (db.personal.updatedAt || 0) > (st.state.updatedAt || 0);
+      const extraDone = merged.doneIds.length > (Array.isArray(st.state.doneIds) ? st.state.doneIds.length : 0);
+      db.personal = merged;
       write(LS.personal, db.personal);
+      if (localWasAhead || extraDone) {
+        await pushPersonalToCloud().catch(() => {});
+      }
     } else if (!st && db.personal.updatedAt > 0) {
       await pushPersonalToCloud();
     }
   } catch {}
+}
+
+// Умное слияние состояния (телефон + ноутбук + Telegram-бот) без потери галочек и офлайн-задач!
+function mergeCloudAndLocalPersonal(local, cloud) {
+  const localTs = Number(local?.updatedAt) || 0;
+  const cloudTs = Number(cloud?.updatedAt) || 0;
+  const primary = cloudTs >= localTs ? cloud : local;
+  const secondary = cloudTs >= localTs ? local : cloud;
+  const base = mergePersonal(createDefaultPersonal(), primary);
+
+  // 1) Объединяем выполненные задачи (union), чтобы галочки из Telegram/офлайна никогда не откатывались
+  const doneSet = new Set([...(Array.isArray(primary?.doneIds) ? primary.doneIds : []), ...(Array.isArray(secondary?.doneIds) ? secondary.doneIds : [])]);
+  base.doneIds = [...doneSet];
+
+  // 2) Сохраняем личные (не-Canvas) задачи с обоих устройств без дублей
+  const taskMap = new Map();
+  for (const tk of Array.isArray(primary?.tasks) ? primary.tasks : []) if (tk?.id) taskMap.set(tk.id, tk);
+  for (const tk of Array.isArray(secondary?.tasks) ? secondary.tasks : []) {
+    if (tk?.id && tk.source !== 'canvas' && !taskMap.has(tk.id)) taskMap.set(tk.id, tk);
+  }
+  base.tasks = [...taskMap.values()];
+
+  // 3) Объединяем AI-конспекты и чаты по id
+  const topicMap = new Map();
+  for (const tp of [...(Array.isArray(secondary?.aiTopics) ? secondary.aiTopics : []), ...(Array.isArray(primary?.aiTopics) ? primary.aiTopics : [])]) {
+    if (tp?.id) topicMap.set(tp.id, tp);
+  }
+  base.aiTopics = [...topicMap.values()];
+
+  const chatMap = new Map();
+  for (const ch of [...(Array.isArray(secondary?.aiChats) ? secondary.aiChats : []), ...(Array.isArray(primary?.aiChats) ? primary.aiChats : [])]) {
+    if (!ch?.id) continue;
+    const prev = chatMap.get(ch.id);
+    if (!prev || (ch.updatedAt || 0) >= (prev.updatedAt || 0)) chatMap.set(ch.id, ch);
+  }
+  base.aiChats = [...chatMap.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30);
+
+  // 4) Сохраняем оба снимка (canvasSnap + duSnap) для оценок и максимальные минуты фокуса
+  const grades = { ...(secondary?.grades || {}), ...(primary?.grades || {}) };
+  for (const [cid, sg] of Object.entries(secondary?.grades || {})) {
+    const pg = primary?.grades?.[cid];
+    if (pg && sg) {
+      grades[cid] = {
+        ...sg,
+        ...pg,
+        canvasSnap: pg.canvasSnap || sg.canvasSnap,
+        duSnap: pg.duSnap || sg.duSnap,
+      };
+    }
+  }
+  base.grades = grades;
+  base.focusMin = Math.max(Number(primary?.focusMin) || 0, Number(secondary?.focusMin) || 0);
+  const fDays = { ...(secondary?.focusDays || {}) };
+  for (const [k, v] of Object.entries(primary?.focusDays || {})) fDays[k] = Math.max(Number(fDays[k]) || 0, Number(v) || 0);
+  base.focusDays = fDays;
+  base.updatedAt = Math.max(localTs, cloudTs);
+  return base;
 }
 
 // ── Авторизация (Supabase Auth) + Режим просмотра без аккаунта ──
@@ -756,6 +868,97 @@ export function replacePersonalSchedule(lessons) {
     };
   });
   savePersonal();
+}
+
+// Добавление пар к уже существующему расписанию (для 2-го скриншота с iPhone без потери 1-го!)
+export function appendPersonalSchedule(lessons) {
+  const existing = Array.isArray(db.personal.customSchedule) ? [...db.personal.customSchedule] : [];
+  const seen = new Set(existing.map((l) => `${Number(l.day)}|${l.start}|${l.subjectId}`));
+  let added = 0;
+  for (let i = 0; i < lessons.length; i++) {
+    const l = lessons[i];
+    const subjectId = l.subjectId || matchSubjectByName(l.subjectName);
+    const day = Math.max(1, Math.min(6, Number(l.day) || 1));
+    const start = l.start || '08:00';
+    const key = `${day}|${start}|${subjectId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    existing.push({
+      id: l.id || `imp-${Date.now()}-${i}`,
+      day,
+      start,
+      end: l.end || '09:15',
+      subjectId,
+      room: String(l.room || '').trim() || 'Главный корпус',
+      teacherId: l.teacherId || matchTeacherByName(l.teacherName, subjectId),
+      type: l.type || 'Пара',
+      canceled: Boolean(l.canceled),
+    });
+    added++;
+  }
+  db.personal.customSchedule = existing;
+  savePersonal();
+  return { added, total: existing.length };
+}
+
+// Авто-склейка ручного курса («Матан II») с синхронизированным курсом Canvas/DU («MATH1004 Математический анализ II») без дублей!
+const COURSE_ALIAS_GROUPS = [
+  ['math1001', 'линал', 'линейная алгебра', 'linear algebra'],
+  ['math1002', 'матан 1', 'матан i', 'математический анализ 1', 'математический анализ i', 'calculus 1', 'calculus i'],
+  ['math1003', 'дискретка', 'дискретная математика', 'discrete math'],
+  ['math1004', 'матан 2', 'матан ii', 'математический анализ 2', 'математический анализ ii', 'calculus 2', 'calculus ii'],
+  ['css1001', 'аип', 'алгоритмизация', 'programming'],
+  ['css1002', 'ооп', 'объектно-ориентированное', 'object-oriented'],
+  ['ict1214', 'икт', 'информационно-коммуникацион', 'ict'],
+  ['enl1010', 'иностранный язык', 'английский', 'english'],
+  ['ged1111', 'этика', 'академическое письмо', 'ethics'],
+];
+
+function normTitleKey(str) {
+  return String(str || '').toLowerCase().replace(/[^a-z0-9а-яёәіңғүұқөһ]+/gi, ' ').trim();
+}
+
+function sameCourseFuzzy(a, b) {
+  const aCode = String(a?.code || '').toUpperCase().match(/[A-Z]{2,5}\d{3,4}/)?.[0] || '';
+  const bCode = String(b?.code || '').toUpperCase().match(/[A-Z]{2,5}\d{3,4}/)?.[0] || '';
+  if (aCode && bCode && aCode === bCode) return true;
+  const an = normTitleKey(`${a?.code || ''} ${a?.name || ''}`);
+  const bn = normTitleKey(`${b?.code || ''} ${b?.name || ''}`);
+  if (!an || !bn) return false;
+  if (an === bn || (an.length >= 6 && bn.includes(an)) || (bn.length >= 6 && an.includes(bn))) return true;
+  for (const grp of COURSE_ALIAS_GROUPS) {
+    if (grp.some((k) => an.includes(k)) && grp.some((k) => bn.includes(k))) return true;
+  }
+  return false;
+}
+
+export function adoptMatchingManualCourses(existingList, incomingEntry) {
+  if (!Array.isArray(existingList) || !incomingEntry?.id) return existingList;
+  const targetId = incomingEntry.id;
+  const dupes = existingList.filter((c) =>
+    c?.id && c.id !== targetId && (c.manual || String(c.id).startsWith('man-') || String(c.id).startsWith('sub-'))
+    && sameCourseFuzzy(c, incomingEntry)
+  );
+  if (!dupes.length) return existingList;
+
+  for (const dup of dupes) {
+    const oldId = dup.id;
+    if (db.personal.grades?.[oldId]) {
+      db.personal.grades[targetId] = { ...db.personal.grades[oldId], ...(db.personal.grades[targetId] || {}) };
+      delete db.personal.grades[oldId];
+    }
+    if (Array.isArray(db.personal.tasks)) {
+      for (const tk of db.personal.tasks) if (tk.subjectId === oldId) tk.subjectId = targetId;
+    }
+    if (Array.isArray(db.personal.customSchedule)) {
+      for (const l of db.personal.customSchedule) if (l.subjectId === oldId) l.subjectId = targetId;
+    }
+    if (Array.isArray(db.personal.aiTopics)) {
+      for (const tp of db.personal.aiTopics) if (tp.subjectId === oldId) tp.subjectId = targetId;
+    }
+  }
+  const dupeIds = new Set(dupes.map((d) => d.id));
+  return existingList.filter((c) => !dupeIds.has(c.id));
 }
 function matchTeacherByName(name, subjectId) {
   const q = String(name || '').trim().toLowerCase();

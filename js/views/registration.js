@@ -152,7 +152,7 @@ function ensureDuDetectorRunning() {
     pingDuNow();
     duPollTimer = setInterval(() => {
       if (document.getElementById('du-det-dot')) pingDuNow();
-    }, 8000);
+    }, 20000);
   }
   if (!duTickTimer) {
     duTickTimer = setInterval(() => {
@@ -348,6 +348,7 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
     });
 
     const swaps = readJson(LS_SWAPS, []);
+    const customImportedCount = readJson(LS_CUSTOM_SECS, []).length;
 
     root.innerHTML = `<div class="view-in stack">
     <div class="row-between" style="flex-wrap:wrap;gap:10px">
@@ -397,6 +398,16 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
             <button type="button" class="btn btn-xs btn-primary" id="reg-go-cheat">Открыть Шпаргалку →</button>
           </div>
         </div>
+
+        ${!customImportedCount ? `
+          <div class="card card-flat row-between" style="padding:12px 14px;border-color:var(--crimson-border);background:var(--surface-2);flex-wrap:wrap;gap:10px">
+            <div style="flex:1;min-width:210px">
+              <strong class="sm">🎓 Другая специальность или 2–4 курс?</strong>
+              <p class="xs muted" style="margin-top:2px">В базе по умолчанию — базовые потоки. Скопируй свою таблицу с <strong>du.narxoz.kz</strong> (Ctrl+A → Ctrl+C) — Конструктор за 5 сек загрузит именно твои предметы (Финансы, Право, Менеджмент, ИТ и др.)!</p>
+            </div>
+            <button type="button" class="btn btn-xs btn-primary" id="reg-banner-import">${icon('upload', 13)} Загрузить мои потоки</button>
+          </div>
+        ` : ''}
 
         ${renderHintBox('Собери План А (идеальный) и План Б (запасной). В день регистрации нажми «Шпаргалка дня Х» и копируй коды в 1 клик. Лишние предметы не по твоей специальности скрывай кнопкой ✕ на чипе.', { iconName: 'info', compact: true })}
 
@@ -609,6 +620,7 @@ export async function renderRegistration(root, tabArg = null, roomArg = null, { 
   // События
   root.querySelector('#du-det-now')?.addEventListener('click', () => { haptic('light'); pingDuNow(); });
   root.querySelector('#reg-admin-import')?.addEventListener('click', () => openAdminImportDuSheet(() => renderRegistration(root, activeTab)));
+  root.querySelector('#reg-banner-import')?.addEventListener('click', () => openAdminImportDuSheet(() => renderRegistration(root, activeTab)));
   root.querySelectorAll('[data-rtab]').forEach((b) => {
     b.addEventListener('click', () => {
       activeTab = b.dataset.rtab;

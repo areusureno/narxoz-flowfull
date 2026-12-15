@@ -236,13 +236,13 @@ export function openGradesDrawer() {
       ${courses.length ? `
         <div class="card card-flat stack-xs" style="padding:12px 14px;background:var(--surface-2);${retakeSummary.totalRiskKzt > 0 ? 'border-color:var(--crimson-border)' : ''}">
           <div class="row-between" style="gap:6px;flex-wrap:wrap">
-            <strong class="sm">💸 Калькулятор Retake (₸)</strong>
+            <strong class="sm">${esc(t('retake.title'))}</strong>
             <span class="badge ${retakeSummary.totalRiskKzt > 0 ? 'badge-crimson' : 'badge-green'} mono">
-              ${retakeSummary.totalRiskKzt > 0 ? `Риск ~${formatKzt(retakeSummary.totalRiskKzt)}` : '0 ₸ риска ✓'}
+              ${retakeSummary.totalRiskKzt > 0 ? esc(t('retake.risk', { sum: formatKzt(retakeSummary.totalRiskKzt) })) : esc(t('retake.safe'))}
             </span>
           </div>
           <div class="row-between" style="gap:6px;flex-wrap:wrap">
-            <span class="xs muted">Тариф 1 кредита:</span>
+            <span class="xs muted">${esc(t('retake.tariff'))}</span>
             <div class="row" style="gap:4px;flex-wrap:wrap">
               ${[28000, 35000, 42000, 50000].map((p) => `
                 <button type="button" class="chip${creditPrice === p ? ' active' : ''}" data-gd-price="${p}" style="min-height:26px;padding:0 8px;font-size:.72rem">${Math.round(p / 1000)}k ₸</button>
@@ -256,7 +256,7 @@ export function openGradesDrawer() {
       ${mismatches.length ? `
         <div class="card card-flat stack-xs" style="padding:12px 14px;border-color:var(--crimson-border);background:var(--crimson-soft)">
           <div class="row-between">
-            <strong class="sm" style="color:var(--crimson-strong)">🔍 Расхождения Canvas ↔ DU (${mismatches.length})</strong>
+            <strong class="sm" style="color:var(--crimson-strong)">${esc(t('audit.title', { n: mismatches.length }))}</strong>
             <span class="xs muted">&gt; 2%</span>
           </div>
           ${mismatches.map((iss, idx) => `
@@ -265,14 +265,14 @@ export function openGradesDrawer() {
                 <div style="font-weight:750;font-size:.82rem">${esc(iss.courseName)} · ${esc(iss.field)}</div>
                 <div class="xs mono muted">Canvas <strong>${iss.canvas}%</strong> vs DU <strong>${iss.du}%</strong> (<span style="color:var(--crimson-strong)">${iss.diff > 0 ? `+${iss.diff}` : iss.diff}%</span>)</div>
               </div>
-              <button type="button" class="btn btn-xs btn-primary" data-gd-appeal="${idx}" title="Сгенерировать письмо преподавателю">✉️ Письмо</button>
+              <button type="button" class="btn btn-xs btn-primary" data-gd-appeal="${idx}" title="Сгенерировать письмо преподавателю">${esc(t('audit.letterBtn'))}</button>
             </div>
           `).join('')}
         </div>
       ` : bothSynced ? `
         <div class="row" style="gap:6px;padding:8px 12px;border-radius:var(--r-sm);background:var(--surface-2);border:1px solid var(--line)">
           <span style="color:var(--green)">${icon('check', 14)}</span>
-          <span class="xs muted"><strong>Сверка Canvas ↔ AIS DU:</strong> расхождений &gt; 2% не найдено</span>
+          <span class="xs muted">${esc(t('audit.ok'))}</span>
         </div>
       ` : ''}
 
